@@ -12,7 +12,7 @@ Clicking an untracked (new, `U`) file in Source Control opens it in the diff edi
 - `ResourceCommandResolver.resolveChangeCommand` gives an `UNTRACKED` resource without a left URI the left URI `toGitUri(file, '~')`, so the command becomes `vscode.diff` instead of `vscode.open`. Files the media preview opens (image, video and audio extensions copied from `IMAGE/VIDEO/AUDIO_PREVIEW_FILE_PATTERN` in `src/vs/workbench/contrib/mediaPreview/common/mediaPreview.ts`) are excluded, because the preview shows "An error occurred while loading the image" for an empty original; keep the regex in step with those patterns. `getLeftResource` is left alone on purpose: `Resource.leftUri` also feeds Open File (HEAD) and the multi-file diff original.
 - `GitFileSystemProvider.stat`/`readFile` return an empty file for a `~` ref that git does not know (neither index nor `HEAD`), instead of `FileNotFound`.
 - `_stageChanges` applies the selected changes to the empty `~` document, and `Repository.stage` (`git.ts`) adds the path with `update-index --add --cacheinfo 100644`, so a partially staged new script loses its executable bit.
-- Side-by-side mode shows an empty left pane; the single all-green view is the inline diff (`diffEditor.renderSideBySide: false`).
+- The diff tab shows it in one all-green column while the index version is empty (`vsade.diffEditor.inlineWhenOriginalEmpty`, [diff-editor.md](diff-editor.md)); after the first partial stage it is side by side again.
 - After a partial stage, the open diff tab picks up the new index version through `GitFileSystemProvider.fireChangeEvents`, which waits for the window to have focus (upstream behaviour, same for modified files).
 - Intent-to-add files (`git add -N`) are not changed and still open as plain files.
 
