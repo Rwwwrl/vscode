@@ -1,0 +1,44 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* Compact repository header: name, then branch, no repository icon */
+.scm-view .scm-provider.vsade-scm-compact > .icon {
+	display: none;
+}
+
+/* The repository name keeps its width; the branch truncates instead */
+.scm-view .scm-provider.vsade-scm-compact > .monaco-icon-label {
+	flex-shrink: 0;
+	max-width: 60%;
+}
+
+.scm-view .scm-provider > .vsade-scm-branch {
+	flex: 0 1 auto;
+	min-width: 0;
+	margin-left: var(--vscode-spacing-size60);
+	overflow: hidden;
+	color: var(--vscode-descriptionForeground);
+}
+
+.scm-view .scm-provider > .vsade-scm-branch > .monaco-action-bar,
+.scm-view .scm-provider > .vsade-scm-branch .actions-container,
+.scm-view .scm-provider > .vsade-scm-branch .action-item {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.scm-view .scm-provider > .vsade-scm-branch .action-item > .action-label {
+	min-width: 0;
+	padding: 0;
+	font-size: inherit;
+	color: inherit;
+}
+
+.scm-view .scm-provider > .vsade-scm-branch .action-item > .action-label > span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
