@@ -31,6 +31,8 @@ import { shorten } from '../../../../base/common/labels.js';
 import { dirname } from '../../../../base/common/resources.js';
 import { ILabelService } from '../../../../platform/label/common/label.js';
 import { Codicon } from '../../../../base/common/codicons.js';
+// FORK: vsade.scm.repositories: repository name of a worktree and the compact git repository header
+import { getVsadeToolbarStatusBarCommands, renderVsadeRepositoryHeader } from '../../vsade/browser/scmRepositories/repositoryHeader.js';
 
 export class RepositoryActionRunner extends ActionRunner {
 	constructor(private readonly getSelectedRepositories: () => ISCMRepository[]) {
@@ -164,6 +166,8 @@ export class RepositoryRenderer implements ICompressibleTreeRenderer<ISCMReposit
 			: repository.provider.label;
 
 		templateData.label.setLabel(label, description, { title });
+		// FORK: vsade.scm.repositories: the label and the toolbar are built here, with no registry or event to hook
+		templateData.elementDisposables.add(renderVsadeRepositoryHeader({ repository, label: templateData.label, labelText: label, description, title, icon: templateData.icon, toolbarMenuId: this.toolbarMenuId, actionViewItemProvider: this.actionViewItemProvider, scmViewService: this.scmViewService, commandService: this.commandService }));
 
 		let statusPrimaryActions: IAction[] = [];
 		let menuPrimaryActions: IAction[] = [];
@@ -173,7 +177,8 @@ export class RepositoryRenderer implements ICompressibleTreeRenderer<ISCMReposit
 		};
 
 		templateData.elementDisposables.add(autorun(reader => {
-			const commands = repository.provider.statusBarCommands.read(reader) ?? [];
+			// FORK: vsade.scm.repositories: a compact header shows the branch next to the name and drops the sync status
+			const commands = getVsadeToolbarStatusBarCommands(repository.provider, repository.provider.statusBarCommands.read(reader) ?? [], this.toolbarMenuId);
 			statusPrimaryActions = commands.map(c => reader.store.add(new StatusBarAction(c, this.commandService)));
 			updateToolbar();
 		}));
