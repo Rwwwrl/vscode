@@ -57,8 +57,11 @@ export class MultibufferWidget extends Disposable implements IMultibufferFileHos
 	private pendingReveal: { readonly item: MultibufferFileItem; readonly range: Range } | undefined;
 
 	private readonly root: HTMLElement;
-	/** Whether the first file to load takes the focus, which the multibuffer holds until then. */
-	private focusPending = false;
+	/**
+	 * Set while the multibuffer holds the focus for a file to take it once it loads: `item`, the file that had the focus
+	 * last, while it is on screen, and else the first file to load.
+	 */
+	private pendingFocus: { readonly item: MultibufferFileItem | undefined } | undefined;
 
 	/** The models of the files near the viewport, loaded ahead of their editors. */
 	private readonly preloaded = this._register(new DisposableMap<MultibufferFileItem>());
@@ -162,26 +165,31 @@ export class MultibufferWidget extends Disposable implements IMultibufferFileHos
 
 	getViewState(): IMultibufferViewState {
 		const position = this.scrollView.getScrollPosition();
-		return { scrollTop: position.scrollTop, scrollLeft: position.scrollLeft };
+		return { scrollTop: position.scrollTop, scrollLeft: position.scrollLeft, activeItem: this.activeItem.get() };
 	}
 
+	/** Restores the scroll and the file that had the focus, once the model the view state was taken of shows again. */
 	setViewState(viewState: IMultibufferViewState | undefined): void {
 		this.scrollView.setScrollPosition({ scrollTop: viewState?.scrollTop ?? 0, scrollLeft: viewState?.scrollLeft ?? 0 });
+		const activeItem = viewState?.activeItem;
+		if (activeItem && this.items.get().includes(activeItem)) {
+			this.activeItem.set(activeItem, undefined);
+		}
 	}
 
 	/**
 	 * Focuses the editor of the file that had the focus last, or of the first file on screen. While that file is not
-	 * loaded yet, such as right after the multibuffer opened, the multibuffer holds the focus and hands it to the first
-	 * file that loads, so that the keybindings of editors work in it as soon as they can.
+	 * loaded yet, such as right after the multibuffer opened or was switched back to, the multibuffer holds the focus and
+	 * hands it to that file once it loads, so that the keybindings of editors work in it as soon as they can.
 	 */
 	focus(): void {
 		const binding = this.activeBinding.get() ?? this.files.get().map(file => file.binding.get()).find(binding => binding !== undefined);
 		if (binding?.isAttached) {
-			this.focusPending = false;
+			this.pendingFocus = undefined;
 			binding.focus();
 			return;
 		}
-		this.focusPending = true;
+		this.pendingFocus = { item: this.activeItem.get() };
 		this.root.focus();
 	}
 
@@ -353,12 +361,16 @@ export class MultibufferWidget extends Disposable implements IMultibufferFileHos
 			this.pendingReveal = undefined;
 			binding.revealRange(pending.range);
 		}
-		const active = this.activeItem.get();
-		if (this.focusPending && (!active || active === binding.item)) {
-			this.focusPending = false;
-			// Unless the focus moved elsewhere in the meantime
-			if (isActiveElement(this.root)) {
-				binding.focus();
+		const pendingFocus = this.pendingFocus;
+		if (pendingFocus) {
+			// The file that had the focus takes it while it is on screen, and the first file to load does otherwise
+			const awaited = pendingFocus.item && this.files.get().find(file => file.item === pendingFocus.item)?.binding.get();
+			if (!awaited || awaited === binding) {
+				this.pendingFocus = undefined;
+				// Unless the focus moved elsewhere in the meantime
+				if (isActiveElement(this.root)) {
+					binding.focus();
+				}
 			}
 		}
 	}

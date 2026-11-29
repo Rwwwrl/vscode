@@ -32,11 +32,21 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 - Colours (applied by a theming participant, because fork colours cannot be used from CSS without patching `vscode-known-variables.json`): `vsade.multibuffer.matchHighlightBackground` (translucent green `#2EA04366` dark, `#2EA04355` light), `vsade.multibuffer.matchHighlightBorder` (high-contrast border).
 - Context keys: `vsade.multibuffer`, `vsade.multibuffer.findVisible`, `vsade.multibuffer.findFocused`, `vsade.multibuffer.matchLinesOnly`.
 - Editor id `vsade.multibuffer.editor`, input type `vsade.multibuffer.input`.
+- Storage key `vsade.multibuffer.closed` (workspace, machine): the closed multibuffers, at most 20.
+
+## Closed Multibuffers
+
+`IMultibufferService` (`common/multibuffer/multibufferService.ts`, `browser/multibuffer/multibufferService.ts`) opens every multibuffer (the commands call `openTextSearch` / `openReferences`) and tracks it. When a multibuffer closes, and for every open one when the window shuts down or reloads (a multibuffer input has no serializer), it remembers its source: the query with its Aa / ab / .* flags, or the file and position of the symbol of a references multibuffer. `reopen` runs the search or the reference lookup again; nothing of the cursor or scroll is kept. A text search without a query is not remembered. The editor history picker lists them ([editor-history.md](editor-history.md)).
+
+## Switching Back to a Multibuffer
+
+The view state of the input (`IMultibufferViewState`) keeps the scroll and the file that had the focus (`activeItem`). On return the multibuffer holds the focus until that file's editor loaded its model, then hands it the focus (`MultibufferWidget.pendingFocus`); when that file is scrolled out of view, the first file to load takes it. The cursor of each file is its `MultibufferFileItem.selections`, saved when its editor is unbound.
 
 ## Files
 
 - `browser/multibuffer/multibuffer.contribution.ts`: editor pane and settings.
 - `browser/multibuffer/multibufferActions.ts`: all commands.
+- `browser/multibuffer/multibufferService.ts`: opens multibuffers, remembers and reopens the closed ones.
 - `browser/multibuffer/multibufferEditor.ts`, `multibufferEditorInput.ts`: the pane with its top bar, and the input (tab title "{query} (N matches in M files)").
 - `browser/multibuffer/multibufferWidget.ts`: virtualized list of file templates.
 - `browser/multibuffer/multibufferFileTemplate.ts`: file header, excerpt editor, hidden lines rows, find decorations.
@@ -50,4 +60,4 @@ None; fork-owned files only.
 
 ## Tests
 
-`test/browser/multibuffer/multibufferWidget.test.ts` (shown/hidden lines, edits, expand, dispose), `multibufferSources.test.ts`, `test/common/multibuffer/multibufferExcerpts.test.ts`, `multibufferFind.test.ts`. No test covers header text or colours.
+`test/browser/multibuffer/multibufferWidget.test.ts` (shown/hidden lines, edits, expand, focus after switching back, dispose), `multibufferSources.test.ts`, `test/common/multibuffer/multibufferExcerpts.test.ts`, `multibufferFind.test.ts`, `multibufferService.test.ts` (closed list and its storage). No test covers header text or colours.

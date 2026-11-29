@@ -3,7 +3,9 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { isEqual } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
+import { IPosition } from '../../../../../editor/common/core/position.js';
 import { IRange } from '../../../../../editor/common/core/range.js';
 import { MenuId } from '../../../../../platform/actions/common/actions.js';
 import { RawContextKey } from '../../../../../platform/contextkey/common/contextkey.js';
@@ -89,4 +91,33 @@ export interface IMultibufferTextQuery {
 	readonly isRegExp: boolean;
 	readonly isCaseSensitive: boolean;
 	readonly isWordMatch: boolean;
+}
+
+/** Where a references multibuffer came from: the symbol whose references it shows. */
+export interface IMultibufferReferencesOrigin {
+	readonly resource: URI;
+	readonly position: IPosition;
+	/** The title of the multibuffer, which names the symbol. */
+	readonly title: string;
+}
+
+/** What a multibuffer shows, by which it can be opened again once it was closed: by searching or looking it up again. */
+export type MultibufferSource =
+	| { readonly kind: 'textSearch'; readonly query: IMultibufferTextQuery }
+	| { readonly kind: 'references'; readonly origin: IMultibufferReferencesOrigin };
+
+/** Whether `a` and `b` open the same multibuffer. */
+export function isSameMultibufferSource(a: MultibufferSource, b: MultibufferSource): boolean {
+	if (a.kind === 'textSearch' && b.kind === 'textSearch') {
+		return a.query.pattern === b.query.pattern
+			&& a.query.isRegExp === b.query.isRegExp
+			&& a.query.isCaseSensitive === b.query.isCaseSensitive
+			&& a.query.isWordMatch === b.query.isWordMatch;
+	}
+	if (a.kind === 'references' && b.kind === 'references') {
+		return isEqual(a.origin.resource, b.origin.resource)
+			&& a.origin.position.lineNumber === b.origin.position.lineNumber
+			&& a.origin.position.column === b.origin.position.column;
+	}
+	return false;
 }

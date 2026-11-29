@@ -10,14 +10,18 @@ import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import { EditorInputCapabilities, IUntypedEditorInput } from '../../../../common/editor.js';
 import { EditorInput } from '../../../../common/editor/editorInput.js';
-import { MULTIBUFFER_EDITOR_ID, MULTIBUFFER_INPUT_TYPE_ID, MULTIBUFFER_SCHEME } from '../../common/multibuffer/multibuffer.js';
-import { MultibufferModel } from './multibufferModel.js';
+import { IMultibufferReferencesOrigin, MULTIBUFFER_EDITOR_ID, MULTIBUFFER_INPUT_TYPE_ID, MULTIBUFFER_SCHEME, MultibufferSource } from '../../common/multibuffer/multibuffer.js';
+import { MultibufferFileItem, MultibufferModel } from './multibufferModel.js';
 import { MultibufferTextSearch } from './multibufferTextSearch.js';
 
-/** Where a multibuffer was scrolled to when its editor last showed it, for when it shows it again. */
+/**
+ * Where a multibuffer was scrolled to when its editor last showed it, and the file that had the focus, for when it shows
+ * it again.
+ */
 export interface IMultibufferViewState {
 	readonly scrollTop: number;
 	readonly scrollLeft: number;
+	readonly activeItem: MultibufferFileItem | undefined;
 }
 
 /**
@@ -37,10 +41,12 @@ export class MultibufferEditorInput extends EditorInput {
 	/**
 	 * @param model The files the multibuffer shows, which it owns from then on.
 	 * @param search The search of a text search multibuffer, which fills `model`; it owns it from then on too.
+	 * @param referencesOrigin The symbol whose references a references multibuffer shows.
 	 */
 	constructor(
 		readonly model: MultibufferModel,
 		readonly search: MultibufferTextSearch | undefined,
+		readonly referencesOrigin?: IMultibufferReferencesOrigin,
 	) {
 		super();
 		this._register(model);
@@ -49,6 +55,15 @@ export class MultibufferEditorInput extends EditorInput {
 		}
 		this._register(runOnChange(model.title, () => this._onDidChangeLabel.fire()));
 		this._register(runOnChange(model.matchCount, () => this._onDidChangeLabel.fire()));
+	}
+
+	/** What the multibuffer shows, by which it can be opened again once closed; none for a search without a query. */
+	getSource(): MultibufferSource | undefined {
+		if (this.search) {
+			const query = this.search.query.get();
+			return query.pattern ? { kind: 'textSearch', query } : undefined;
+		}
+		return this.referencesOrigin ? { kind: 'references', origin: this.referencesOrigin } : undefined;
 	}
 
 	override get typeId(): string {
