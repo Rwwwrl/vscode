@@ -528,6 +528,8 @@ export class MultibufferFileBinding extends VirtualizedItemBinding<MultibufferFi
 			this.excerptDecorations = this.editor.createDecorationsCollection();
 			this.matchDecorations = this.editor.createDecorationsCollection(item.matches.map(range => ({ range, options: MATCH_DECORATION })));
 			this.applyExcerpts(clampExcerpts(item.excerpts.get(), item.lineCount), undefined);
+			// The shown lines get their colours now rather than after the first frame, as in the editor of a file
+			this.editor.handleInitialized();
 			const first = item.matches[0];
 			if (item.selections) {
 				this.editor.setSelections(item.selections);

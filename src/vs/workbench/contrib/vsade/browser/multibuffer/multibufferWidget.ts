@@ -7,7 +7,7 @@ import { Dimension, h, isActiveElement } from '../../../../../base/browser/dom.j
 import { RunOnceScheduler } from '../../../../../base/common/async.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
-import { Disposable, DisposableMap, DisposableStore, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { autorun, constObservable, derived, IObservable, observableValue } from '../../../../../base/common/observable.js';
 import { ICodeEditor } from '../../../../../editor/browser/editorBrowser.js';
 import { CompressedVirtualizedScrollView } from '../../../../../editor/browser/widget/multiDiffEditor/compressedVirtualizedScrollView.js';
@@ -26,11 +26,8 @@ const DEFAULT_LINE_HEIGHT = 18;
 /** How far from the viewport, in viewports, the files load before they scroll into it. */
 const PRELOAD_DISTANCE = 1.5;
 
-/** How far from the viewport, in viewports, a file that loaded ahead is let go of again. */
-const RELEASE_DISTANCE = 4;
-
-/** The most files the multibuffer loads ahead at once, apart from those on screen. */
-const MAX_PRELOADED_FILES = 40;
+/** The most files off screen the multibuffer starts to load at once, each time it looks for files to load ahead. */
+const MAX_FILES_LOADED_AHEAD_AT_ONCE = 40;
 
 /** How often, at most, the multibuffer looks for files to load ahead as it scrolls. */
 const PRELOAD_INTERVAL = 50;
@@ -63,8 +60,6 @@ export class MultibufferWidget extends Disposable implements IMultibufferFileHos
 	 */
 	private pendingFocus: { readonly item: MultibufferFileItem | undefined } | undefined;
 
-	/** The models of the files near the viewport, loaded ahead of their editors. */
-	private readonly preloaded = this._register(new DisposableMap<MultibufferFileItem>());
 	private readonly preloadScheduler = this._register(new RunOnceScheduler(() => this.preload(), PRELOAD_INTERVAL));
 
 	/** The files of the multibuffer. */
@@ -255,14 +250,16 @@ export class MultibufferWidget extends Disposable implements IMultibufferFileHos
 	}
 
 	/**
-	 * Loads the models of the files within {@link PRELOAD_DISTANCE} viewports of the viewport, nearest first, and lets go
-	 * of those beyond {@link RELEASE_DISTANCE} viewports.
+	 * Loads the models of the files within {@link PRELOAD_DISTANCE} viewports of the viewport, nearest first. The
+	 * multibuffer keeps them from then on: a file that loaded once is not loaded again when it scrolls back into view, or
+	 * when the multibuffer shows again after another editor.
 	 */
 	private preload(): void {
+		const multibuffer = this.model.get();
 		const layout = this.scrollView.layout.get();
 		const viewport = layout.contentViewport;
 		const items = this.items.get();
-		if (viewport.length === 0) {
+		if (!multibuffer || viewport.length === 0) {
 			return;
 		}
 		const distanceOf = (index: number): number => {
@@ -273,27 +270,21 @@ export class MultibufferWidget extends Disposable implements IMultibufferFileHos
 			return Math.max(0, viewport.start - range.endExclusive, range.start - viewport.endExclusive);
 		};
 
-		const indexes = new Map(items.map((item, index) => [item, index]));
-		for (const item of [...this.preloaded.keys()]) {
-			const index = indexes.get(item);
-			if (index === undefined || distanceOf(index) > viewport.length * RELEASE_DISTANCE) {
-				this.preloaded.deleteAndDispose(item);
-			}
-		}
-
 		const candidates: { readonly item: MultibufferFileItem; readonly distance: number }[] = [];
 		items.forEach((item, index) => {
 			const distance = distanceOf(index);
-			if (distance <= viewport.length * PRELOAD_DISTANCE && !item.collapsed.get() && !this.preloaded.has(item)) {
+			if (distance <= viewport.length * PRELOAD_DISTANCE && !item.collapsed.get() && !multibuffer.hasLoaded(item)) {
 				candidates.push({ item, distance });
 			}
 		});
 		candidates.sort((a, b) => a.distance - b.distance);
-		for (const { item } of candidates) {
-			if (this.preloaded.size >= MAX_PRELOADED_FILES) {
+		let loadedAhead = 0;
+		for (const { item, distance } of candidates) {
+			// The files on screen all load: their editors show them
+			if (distance > 0 && ++loadedAhead > MAX_FILES_LOADED_AHEAD_AT_ONCE) {
 				break;
 			}
-			this.preloaded.set(item, this.loadModel(item));
+			multibuffer.keepLoaded(item, this.loadModel(item));
 		}
 	}
 

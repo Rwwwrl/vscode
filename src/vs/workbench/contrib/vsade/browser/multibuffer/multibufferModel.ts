@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable } from '../../../../../base/common/lifecycle.js';
+import { Disposable, DisposableMap, IDisposable } from '../../../../../base/common/lifecycle.js';
 import { IObservable, ISettableObservable, ITransaction, observableValue } from '../../../../../base/common/observable.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { IRange } from '../../../../../editor/common/core/range.js';
@@ -71,6 +71,12 @@ export class MultibufferModel extends Disposable {
 	/** Why the multibuffer shows no files, such as an invalid search, when it is not for want of matches. */
 	readonly message = observableValue<string | undefined>(this, undefined);
 
+	/**
+	 * The text models of the files that loaded so far. The multibuffer keeps them for as long as it has those files, also
+	 * while no editor shows it, so that a file that was shown once shows again at once, with its colours.
+	 */
+	private readonly loadedFiles = this._register(new DisposableMap<MultibufferFileItem>());
+
 	constructor(
 		title: string,
 		files: readonly IMultibufferFileMatches[],
@@ -86,6 +92,18 @@ export class MultibufferModel extends Disposable {
 	/** Replaces all files at once, such as with the results of a new search. */
 	setFiles(files: readonly IMultibufferFileMatches[], contextLines: number, tx: ITransaction | undefined): void {
 		this._items.set(createItems(files, contextLines), tx);
+		// None of the files it had is one of the new ones
+		this.loadedFiles.clearAndDisposeAll();
+	}
+
+	/** Whether the text model of `item` loaded, or is loading. */
+	hasLoaded(item: MultibufferFileItem): boolean {
+		return this.loadedFiles.has(item);
+	}
+
+	/** Keeps `reference`, which holds the text model of `item`, until the multibuffer lets go of the file. */
+	keepLoaded(item: MultibufferFileItem, reference: IDisposable): void {
+		this.loadedFiles.set(item, reference);
 	}
 }
 
