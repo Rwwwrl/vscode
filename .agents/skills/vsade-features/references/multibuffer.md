@@ -38,9 +38,13 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 
 `IMultibufferService` (`common/multibuffer/multibufferService.ts`, `browser/multibuffer/multibufferService.ts`) opens every multibuffer (the commands call `openTextSearch` / `openReferences`) and tracks it. When a multibuffer closes, and for every open one when the window shuts down or reloads (a multibuffer input has no serializer), it remembers its source: the query with its Aa / ab / .* flags, or the file and position of the symbol of a references multibuffer. `reopen` runs the search or the reference lookup again; nothing of the cursor or scroll is kept. A text search without a query is not remembered. The editor history picker lists them ([editor-history.md](editor-history.md)).
 
+## Loading Files
+
+A file loads its text model when it comes within 1.5 viewports of the viewport (`MultibufferWidget.preload`, at most 40 files off screen per pass), and its editor shows it once it scrolls into view. The `MultibufferModel` keeps every model that loaded (`keepLoaded`) until the multibuffer has other files (`setFiles`, a new search) or its tab closes: scrolling away or switching to another tab releases nothing, so a file shown once shows again at once with its colours. As in Zed, nothing loads up front; unlike Zed, a loaded model is an open document for extensions and language servers, so the files scrolled past stay open for them while the tab is open.
+
 ## Switching Back to a Multibuffer
 
-The view state of the input (`IMultibufferViewState`) keeps the scroll and the file that had the focus (`activeItem`). On return the multibuffer holds the focus until that file's editor loaded its model, then hands it the focus (`MultibufferWidget.pendingFocus`); when that file is scrolled out of view, the first file to load takes it. The cursor of each file is its `MultibufferFileItem.selections`, saved when its editor is unbound.
+The view state of the input (`IMultibufferViewState`) keeps the scroll and the file that had the focus (`activeItem`). `MultibufferEditor.setInput` gives the files no height until that scroll is restored, so only the files at it bind, not those at the top first. An excerpt editor calls `handleInitialized()` once it has its model, so its shown lines are coloured in its first frame. On return the multibuffer holds the focus until that file's editor loaded its model, then hands it the focus (`MultibufferWidget.pendingFocus`); when that file is scrolled out of view, the first file to load takes it. The cursor of each file is its `MultibufferFileItem.selections`, saved when its editor is unbound.
 
 ## Files
 

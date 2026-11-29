@@ -220,6 +220,11 @@ export class MultibufferEditor extends EditorPane {
 			this.searchInput.setCaseSensitive(query.isCaseSensitive);
 			this.searchInput.setWholeWords(query.isWordMatch);
 		}
+		// The files bind where the multibuffer was scrolled to, rather than at its top first: it has no height until then
+		const dimension = this.dimension.get();
+		if (dimension) {
+			this.dimension.set(new Dimension(dimension.width, 0), undefined);
+		}
 		this.model.set(input.model, undefined);
 		this.widget?.setViewState(input.viewState);
 		this.relayout();
