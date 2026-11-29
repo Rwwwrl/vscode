@@ -4,10 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
-import { Dimension } from '../../../../../../base/browser/dom.js';
+import { Dimension, isAncestorOfActiveElement } from '../../../../../../base/browser/dom.js';
 import { timeout } from '../../../../../../base/common/async.js';
 import { toDisposable } from '../../../../../../base/common/lifecycle.js';
-import { constObservable } from '../../../../../../base/common/observable.js';
+import { constObservable, ISettableObservable, observableValue } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { Range } from '../../../../../../editor/common/core/range.js';
@@ -46,7 +46,7 @@ suite('Multibuffer Widget', () => {
 		b = disposables.add(modelService.createModel(lines(10), null, URI.file('/workspace/b.ts')));
 	});
 
-	async function createWidget(): Promise<{ widget: MultibufferWidget; items: readonly MultibufferFileItem[] }> {
+	async function createWidget(): Promise<{ widget: MultibufferWidget; items: readonly MultibufferFileItem[]; shown: ISettableObservable<MultibufferModel | undefined> }> {
 		const container = document.createElement('div');
 		document.body.appendChild(container);
 		disposables.add(toDisposable(() => container.remove()));
@@ -54,10 +54,11 @@ suite('Multibuffer Widget', () => {
 			{ resource: a.uri, matches: [match(50)] },
 			{ resource: b.uri, matches: [match(2)] },
 		], 2));
-		const widget = disposables.add(instantiationService.createInstance(MultibufferWidget, container, constObservable(new Dimension(800, 2000)), constObservable(model), constObservable(20)));
+		const shown = observableValue<MultibufferModel | undefined>('shown', model);
+		const widget = disposables.add(instantiationService.createInstance(MultibufferWidget, container, constObservable(new Dimension(800, 2000)), shown, constObservable(20)));
 		// The files on screen load their models after the widget renders them
 		await timeout(10);
-		return { widget, items: model.items.get() };
+		return { widget, items: model.items.get(), shown };
 	}
 
 	function describe(widget: MultibufferWidget, item: MultibufferFileItem) {
@@ -88,6 +89,35 @@ suite('Multibuffer Widget', () => {
 		assert.deepStrictEqual({ edited, expanded: describe(widget, items[0]) }, {
 			edited: { excerpts: [[51, 55]], hidden: [[1, 50], [56, 103]] },
 			expanded: { excerpts: [[51, 75]], hidden: [[1, 50], [76, 103]] },
+		});
+	});
+
+	test('gives the focus back to the file that had it when the multibuffer shows again', async () => {
+		const { widget, items, shown } = await createWidget();
+		const model = shown.get();
+		widget.setActive(items[1]);
+		widget.activeBinding.get()?.focus();
+		widget.activeBinding.get()?.editor.setPosition({ lineNumber: 3, column: 2 });
+		const viewState = widget.getViewState();
+
+		// As when the editor group switches to another tab and back
+		shown.set(undefined, undefined);
+		shown.set(model, undefined);
+		widget.setViewState(viewState);
+		widget.focus();
+		await timeout(10);
+
+		// The test window may not have the focus, which the focus tracker of an editor needs: ask the DOM instead
+		const editor = widget.activeEditor.get();
+		const editorNode = editor?.getContainerDomNode();
+		assert.deepStrictEqual({
+			file: editor?.getModel()?.uri.toString(),
+			position: editor?.getPosition()?.toString(),
+			focused: !!editorNode && isAncestorOfActiveElement(editorNode),
+		}, {
+			file: b.uri.toString(),
+			position: '(3,2)',
+			focused: true,
 		});
 	});
 

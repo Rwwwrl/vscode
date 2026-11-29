@@ -15,19 +15,16 @@ import { NextMatchFindAction, PreviousMatchFindAction, StartFindAction, StartFin
 import { MessageController } from '../../../../../editor/contrib/message/browser/messageController.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, MenuId } from '../../../../../platform/actions/common/actions.js';
-import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
 import { TextEditorSelectionRevealType } from '../../../../../platform/editor/common/editor.js';
-import { IInstantiationService, ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
+import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { WorkbenchStateContext } from '../../../../common/contextkeys.js';
 import { ACTIVE_GROUP, IEditorService, SIDE_GROUP } from '../../../../services/editor/common/editorService.js';
-import { IMultibufferOpenFileContext, IMultibufferTextQuery, isMultibufferOpenFileContext, MultibufferCommandId, MultibufferContext, MultibufferFileToolbarMenu, MultibufferFindVisibleContext, MultibufferHeaderToolbarMenu, MultibufferMatchLinesOnlyContext, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
+import { IMultibufferOpenFileContext, isMultibufferOpenFileContext, MultibufferCommandId, MultibufferContext, MultibufferFileToolbarMenu, MultibufferFindVisibleContext, MultibufferHeaderToolbarMenu, MultibufferMatchLinesOnlyContext } from '../../common/multibuffer/multibuffer.js';
+import { IMultibufferService } from '../../common/multibuffer/multibufferService.js';
 import { MultibufferEditor } from './multibufferEditor.js';
-import { MultibufferEditorInput } from './multibufferEditorInput.js';
-import { MultibufferModel } from './multibufferModel.js';
 import { findReferencesByFile } from './multibufferSources.js';
-import { getTextSearchTitle, MultibufferTextSearch } from './multibufferTextSearch.js';
 
 const MULTIBUFFER_CATEGORY = localize2('multibuffer.category', "Multibuffer");
 
@@ -54,8 +51,7 @@ export class FindReferencesInMultibufferAction extends EditorAction2 {
 			return;
 		}
 		const languageFeaturesService = accessor.get(ILanguageFeaturesService);
-		const editorService = accessor.get(IEditorService);
-		const configurationService = accessor.get(IConfigurationService);
+		const multibufferService = accessor.get(IMultibufferService);
 
 		const model = editor.getModel();
 		const position = editor.getPosition();
@@ -74,8 +70,7 @@ export class FindReferencesInMultibufferAction extends EditorAction2 {
 				return;
 			}
 			const title = word ? localize('multibuffer.referencesTo', "References to {0}", word) : localize('multibuffer.references', "References");
-			const contextLines = configurationService.getValue<number>(MultibufferSettingId.ContextLines) ?? 6;
-			await editorService.openEditor(new MultibufferEditorInput(new MultibufferModel(title, files, contextLines), undefined), { pinned: true });
+			await multibufferService.openReferences({ resource: model.uri, position, title }, files);
 		} finally {
 			cts.dispose();
 		}
@@ -94,24 +89,13 @@ export class SearchInMultibufferAction extends Action2 {
 		});
 	}
 
-	async run(accessor: ServicesAccessor, pattern?: unknown): Promise<void> {
-		const editorService = accessor.get(IEditorService);
-		const instantiationService = accessor.get(IInstantiationService);
-		const configurationService = accessor.get(IConfigurationService);
-
-		const query: IMultibufferTextQuery = {
+	run(accessor: ServicesAccessor, pattern?: unknown): Promise<void> {
+		return accessor.get(IMultibufferService).openTextSearch({
 			pattern: typeof pattern === 'string' ? pattern : '',
 			isRegExp: false,
 			isCaseSensitive: false,
 			isWordMatch: false,
-		};
-		const model = new MultibufferModel(getTextSearchTitle(query), [], configurationService.getValue<number>(MultibufferSettingId.ContextLines) ?? 6);
-		const search = instantiationService.createInstance(MultibufferTextSearch, model);
-		const input = new MultibufferEditorInput(model, search);
-		// The search starts before the editor opens, which then shows its query and focuses its results
-		const running = query.pattern ? search.run(query) : undefined;
-		await editorService.openEditor(input, { pinned: true });
-		await running;
+		});
 	}
 }
 

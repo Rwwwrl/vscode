@@ -7,13 +7,16 @@ import { localize } from '../../../../../nls.js';
 import { registerAction2 } from '../../../../../platform/actions/common/actions.js';
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../../platform/configuration/common/configurationRegistry.js';
 import { SyncDescriptor } from '../../../../../platform/instantiation/common/descriptors.js';
+import { InstantiationType, registerSingleton } from '../../../../../platform/instantiation/common/extensions.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../../browser/editor.js';
 import { EditorExtensions } from '../../../../common/editor.js';
 import { MultibufferDoubleClickBehaviour, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
+import { IMultibufferService } from '../../common/multibuffer/multibufferService.js';
 import { CloseFindInMultibufferAction, ExpandExcerptDownAction, ExpandExcerptUpAction, FindInMultibufferAction, FindNextInMultibufferAction, FindPreviousInMultibufferAction, FindReferencesInMultibufferAction, OpenMultibufferFileAction, OpenMultibufferFileToSideAction, registerMultibufferFindImplementations, SearchInMultibufferAction, ShowExcerptsAction, ShowMatchLinesOnlyAction } from './multibufferActions.js';
 import { MultibufferEditor } from './multibufferEditor.js';
 import { MultibufferEditorInput } from './multibufferEditorInput.js';
+import { MultibufferService } from './multibufferService.js';
 import './multibufferColors.js';
 
 // The editor of multibuffers. Their inputs have no serializer: a multibuffer is gone after a reload
@@ -21,6 +24,8 @@ Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane
 	EditorPaneDescriptor.create(MultibufferEditor, MultibufferEditor.ID, localize('multibuffer.editorName', "Multibuffer")),
 	[new SyncDescriptor(MultibufferEditorInput)],
 );
+
+registerSingleton(IMultibufferService, MultibufferService, InstantiationType.Delayed);
 
 registerAction2(FindReferencesInMultibufferAction);
 registerAction2(SearchInMultibufferAction);
