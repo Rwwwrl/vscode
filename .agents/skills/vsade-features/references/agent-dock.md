@@ -45,10 +45,12 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 - `common/agentDock/agentDock.ts`: ids, context keys, Claude/Codex constants, `isAgentDockEditor`, `isAgentDockWebview`.
 - `common/agentDock/agentDockDrop.ts`, `common/agentDock/agentDockPreview.ts`: drop targets, message builders, preview message protocol.
 - `browser/agentDock/media/agentDock.css`, `browser/agentDock/media/agentDockSelectionBadge.css`.
+- `browser/scmRepositories/scmFolderDragAndDrop.ts`: `wrapVsadeScmDragAndDrop` makes folders of the Source Control tree draggable like Explorer folders (upstream drags only changed files), so they drop into a dock tab as a folder.
 
 ## Upstream Patch Points
 
 - `extensions/markdown-language-features/preview-src/index.ts`: two `FORK:` hunks that start `startVsadeSelectionBadge` in the preview.
+- `src/vs/workbench/contrib/scm/browser/scmViewPane.ts`: two `FORK:` hunks (import, and `dnd: wrapVsadeScmDragAndDrop(...)` where the tree is built).
 - Shared by every core feature: the `FORK:` import in `src/vs/workbench/workbench.common.main.ts` and the ledger line for `build/lib/i18n.resources.json`.
 
 ## External Dependencies
@@ -59,4 +61,4 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 
 ## Tests
 
-`test/common/agentDock/agentDock.test.ts` (editor classification), `agentDockDrop.test.ts` (drop targets and messages), `agentDockPreview.test.ts` (line ranges, message parsing). No tests for actions, menus or the service.
+`test/common/agentDock/agentDock.test.ts` (editor classification), `agentDockDrop.test.ts` (drop targets and messages), `agentDockPreview.test.ts` (line ranges, message parsing), `test/browser/scmRepositories/scmFolderDragAndDrop.test.ts` (resources of a Source Control drag). No tests for actions, menus or the service.

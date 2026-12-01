@@ -78,6 +78,8 @@ import { SCMInputWidget } from './scmInput.js';
 import { SCM_STRUCTURAL_DIFF_ID_PREFIX, SCMStructuralDiffElement, SCMStructuralDiffModel, getSCMStructuralDiffAriaLabel, getSCMStructuralDiffLabel, isSCMStructuralDiffElement } from '../common/scmStructuralDiff.js';
 import { SCMStructuralDiffRenderer, openSCMStructuralDiff } from './scmStructuralDiffRenderer.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
+// FORK: Agent Dock: folders of the tree drag like those of the Explorer, so they can drop into an agent tab
+import { wrapVsadeScmDragAndDrop } from '../../vsade/browser/scmRepositories/scmFolderDragAndDrop.js';
 
 type TreeElement = ISCMRepository | ISCMInput | ISCMActionButton | ISCMResourceGroup | ISCMResource | IResourceNode<ISCMResource, ISCMResourceGroup> | SCMStructuralDiffElement;
 
@@ -1731,7 +1733,8 @@ export class SCMViewPane extends ViewPane {
 				setRowLineHeight: false,
 				transformOptimization: false,
 				filter: new SCMTreeFilter(),
-				dnd: new SCMTreeDragAndDrop(this.instantiationService),
+				// FORK: Agent Dock: the tree's drag and drop is built inline here, with no seam to make its folders draggable
+				dnd: wrapVsadeScmDragAndDrop(new SCMTreeDragAndDrop(this.instantiationService), this.instantiationService),
 				identityProvider: new SCMResourceIdentityProvider(),
 				sorter: new SCMTreeSorter(() => this.viewMode, () => this.viewSortKey),
 				keyboardNavigationLabelProvider: this.instantiationService.createInstance(SCMTreeKeyboardNavigationLabelProvider, () => this.viewMode),
