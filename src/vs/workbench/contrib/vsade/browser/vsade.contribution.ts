@@ -12,4 +12,5 @@ import './editorHistory/editorHistory.contribution.js';
 import './gitSnapshotLanguageFeatures/gitSnapshotLanguageFeatures.contribution.js';
 import './markdownPreview/markdownPreview.contribution.js';
 import './multibuffer/multibuffer.contribution.js';
+import './scmGraph/scmGraph.contribution.js';
 import './scmRepositories/scmRepositories.contribution.js';
