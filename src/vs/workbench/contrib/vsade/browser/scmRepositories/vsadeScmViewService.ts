@@ -13,7 +13,7 @@ import { IEditorService } from '../../../../services/editor/common/editorService
 import { IExtensionService } from '../../../../services/extensions/common/extensions.js';
 import { RepositoryContextKeys, SCMViewService } from '../../../scm/browser/scmViewService.js';
 import { ISCMRepository, ISCMRepositorySortKey, ISCMService } from '../../../scm/common/scm.js';
-import { IVsadeSCMViewService, ScmRepositoriesSettingId, setVsadeCompactRepositoryHeader } from '../../common/scmRepositories/scmRepositories.js';
+import { IVsadeSCMViewService, ScmRepositoriesSettingId, setVsadeCompactRepositoryHeader, setVsadeRepositoryNameResolver } from '../../common/scmRepositories/scmRepositories.js';
 import { VsadeFilteredSCMService } from './filteredScmService.js';
 
 /**
@@ -40,6 +40,7 @@ export class VsadeSCMViewService extends SCMViewService implements IVsadeSCMView
 		const filteredScmService = new VsadeFilteredSCMService(scmService, configurationService, workspaceContextService);
 		super(filteredScmService, contextKeyService, editorService, extensionService, instantiationService, configurationService, storageService, workspaceContextService);
 		this.filteredScmService = filteredScmService;
+		setVsadeRepositoryNameResolver(repository => this.getVsadeRepositoryName(repository, undefined));
 
 		// A new order with the same repositories: re-sort and let the views refresh
 		filteredScmService.onDidChangeOrder(() => {

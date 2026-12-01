@@ -75,6 +75,9 @@ import { SCMHistoryItemTransferData } from './scmHistoryChatContext.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { IMarkdownRendererService } from '../../../../platform/markdown/browser/markdownRenderer.js';
 import { MarkdownString } from '../../../../base/common/htmlContent.js';
+// FORK: vsade.scm: the Graph view shows the fork's repository name and dims commits outside the current branch
+import { getVsadeRepositoryName } from '../../vsade/common/scmRepositories/scmRepositories.js';
+import { isVsadeOtherHistoryItem, markVsadeBranchHistoryItems } from '../../vsade/common/scmGraph/scmGraph.js';
 
 const PICK_REPOSITORY_ACTION_ID = 'workbench.scm.action.graph.pickRepository';
 const PICK_HISTORY_ITEM_REFS_ACTION_ID = 'workbench.scm.action.graph.pickHistoryItemRefs';
@@ -97,7 +100,8 @@ class SCMRepositoryActionViewItem extends ActionViewItem {
 			icon.classList.add(...iconClassNameArray);
 
 			const name = $('.name');
-			name.textContent = this._repository.provider.name;
+			// FORK: vsade.scm.repositories: a worktree is named after its repository, as in the Source Control view
+			name.textContent = getVsadeRepositoryName(this._repository);
 
 
 			reset(this.label, icon, name);
@@ -105,7 +109,8 @@ class SCMRepositoryActionViewItem extends ActionViewItem {
 	}
 
 	protected override getTooltip(): string | undefined {
-		return this._repository.provider.name;
+		// FORK: vsade.scm.repositories: a worktree is named after its repository, as in the Source Control view
+		return getVsadeRepositoryName(this._repository);
 	}
 }
 
@@ -489,6 +494,8 @@ class HistoryItemRenderer implements ICompressibleTreeRenderer<SCMHistoryItemVie
 		templateData.graphContainer.classList.toggle('incoming-changes', historyItemViewModel.kind === 'incoming-changes');
 		templateData.graphContainer.classList.toggle('outgoing-changes', historyItemViewModel.kind === 'outgoing-changes');
 		templateData.graphContainer.appendChild(renderSCMHistoryItemGraph(historyItemViewModel));
+		// FORK: vsade.scm.graph: commits outside the current branch are dimmed; the renderer has no hook for row classes
+		templateData.element.classList.toggle('vsade-scm-graph-other', isVsadeOtherHistoryItem(historyItemViewModel));
 
 		const historyItemRef = provider.historyProvider.get()?.historyItemRef?.get();
 		const extraClasses = historyItemRef?.revision === historyItem.id ? ['history-item-current'] : [];
@@ -1307,6 +1314,8 @@ class SCMHistoryViewModel extends Disposable {
 					historyItemViewModel,
 					type: 'historyItemViewModel'
 				}) satisfies SCMHistoryItemViewModelTreeElement);
+			// FORK: vsade.scm.graph: mark the commits outside the current branch once the whole list is known
+			markVsadeBranchHistoryItems(viewModels.map(viewModel => viewModel.historyItemViewModel), historyProvider);
 
 			state = { historyItemsFilter: historyItemRefs, viewModels, mergeBase, loadMore: false };
 			this._repositoryState.set(repository, state);
@@ -1476,7 +1485,8 @@ class RepositoryPicker {
 			{ type: 'separator' }];
 
 		picks.push(...this._scmViewService.repositories.map(r => ({
-			label: r.provider.name,
+			// FORK: vsade.scm.repositories: a worktree is named after its repository, as in the Source Control view
+			label: getVsadeRepositoryName(r),
 			description: r.provider.rootUri?.fsPath,
 			iconClass: ThemeIcon.isThemeIcon(r.provider.iconPath)
 				? ThemeIcon.asClassName(r.provider.iconPath)

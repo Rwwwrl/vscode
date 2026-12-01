@@ -67,3 +67,21 @@ export interface IVsadeSCMViewService extends ISCMViewService {
 export function isVsadeSCMViewService(service: ISCMViewService): service is IVsadeSCMViewService {
 	return typeof (service as Partial<IVsadeSCMViewService>).getVsadeRepositoryName === 'function';
 }
+
+let repositoryNameResolver: ((repository: ISCMRepository) => string) | undefined;
+
+/**
+ * Sets how {@link getVsadeRepositoryName} names a repository. Called once by the SCM view service.
+ */
+export function setVsadeRepositoryNameResolver(resolver: (repository: ISCMRepository) => string): void {
+	repositoryNameResolver = resolver;
+}
+
+/**
+ * The name a repository is shown by in the Source Control views, for views that have no access
+ * to the fork's SCM view service (the Graph view): the repository name of a worktree instead of
+ * its folder name. Falls back to the provider name.
+ */
+export function getVsadeRepositoryName(repository: ISCMRepository): string {
+	return repositoryNameResolver?.(repository) ?? repository.provider.name;
+}
