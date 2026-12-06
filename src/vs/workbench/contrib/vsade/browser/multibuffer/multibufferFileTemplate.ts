@@ -51,6 +51,7 @@ import { ResourceLabel } from '../../../../browser/labels.js';
 import { IMultibufferOpenFileContext, MultibufferCommandId, MultibufferDoubleClickBehaviour, MultibufferFileToolbarMenu, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
 import { clampExcerpts, computeExcerptGaps, excerptsEqual, expandExcerpt, findExcerptIndex, IMultibufferExcerpt, IMultibufferExcerptGap } from '../../common/multibuffer/multibufferExcerpts.js';
 import { MultibufferFileItem } from './multibufferModel.js';
+import { MultibufferQuickDiffDecorator } from './multibufferQuickDiff.js';
 
 /** The height of the header of a file, which sticks to the top of the multibuffer while the file scrolls under it. */
 export const MULTIBUFFER_FILE_HEADER_HEIGHT = 36;
@@ -77,6 +78,22 @@ const MATCH_DECORATION = ModelDecorationOptions.register({
 	className: 'vsade-multibuffer-match',
 	stickiness: TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
 });
+
+/** The default of `editor.lineDecorationsWidth`. */
+const DEFAULT_LINE_DECORATIONS_WIDTH = 10;
+
+/** The room the editor adds to the line decorations for the folding controls, when it shows them. */
+const FOLDING_CONTROLS_WIDTH = 16;
+
+/**
+ * The width of the line decorations of an excerpt editor, which has no folding: that of the editor of the file, with the
+ * room of its folding controls. A width in characters stays as it is.
+ */
+function computeLineDecorationsWidth(options: IEditorOptions): number | string {
+	const width = options.lineDecorationsWidth ?? DEFAULT_LINE_DECORATIONS_WIDTH;
+	const hasFoldingControls = options.folding !== false && options.showFoldingControls !== 'never';
+	return hasFoldingControls && typeof width === 'number' ? width + FOLDING_CONTROLS_WIDTH : width;
+}
 
 /** What the files of a multibuffer need from the multibuffer around them. */
 export interface IMultibufferFileHost {
@@ -345,6 +362,7 @@ export class MultibufferFileBinding extends VirtualizedItemBinding<MultibufferFi
 		@ITextModelService private readonly textModelService: ITextModelService,
 		@IModelService private readonly modelService: IModelService,
 		@ITextResourceConfigurationService private readonly textResourceConfigurationService: ITextResourceConfigurationService,
+		@IInstantiationService private readonly instantiationService: IInstantiationService,
 	) {
 		super(item);
 		this.editor = template.editor;
@@ -542,6 +560,8 @@ export class MultibufferFileBinding extends VirtualizedItemBinding<MultibufferFi
 
 		this.attachedStore.add(this.editor.onDidChangeModelContent(() => this.onDidChangeModelContent()));
 		this.attachedStore.add(runOnChange(this.template.host.matchLinesOnly, () => this.onDidChangeMatchLinesOnly()));
+		// The git diff indicators, only while the file is on screen: its quick diff runs again on every change of its repository
+		this.attachedStore.add(this.instantiationService.createInstance(MultibufferQuickDiffDecorator, this.editor, model.uri));
 
 		const findDecorations = this.findDecorations = this.editor.createDecorationsCollection();
 		this.attachedStore.add(autorun(reader => {
@@ -747,9 +767,12 @@ export class MultibufferFileBinding extends VirtualizedItemBinding<MultibufferFi
 			minimap: { enabled: false },
 			// Folding and sticky scroll would hide lines of the excerpts, or cover them
 			folding: false,
+			// The gutter keeps the room of the folding controls, so the code starts where it does in the editor of the file
+			lineDecorationsWidth: computeLineDecorationsWidth(options),
 			stickyScroll: { enabled: false },
 			fixedOverflowWidgets: true,
 			automaticLayout: false,
+			// As in the editor of a file
 			lineNumbersMinChars: 3,
 		};
 	}

@@ -18,6 +18,8 @@ import { IResolvedTextEditorModel, ITextModelService } from '../../../../../../e
 import { TestInstantiationService } from '../../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { IUserInteractionService, MockUserInteractionService } from '../../../../../../platform/userInteraction/browser/userInteractionService.js';
 import { workbenchInstantiationService } from '../../../../../test/browser/workbenchTestServices.js';
+import { IQuickDiffModelService } from '../../../../scm/browser/quickDiffModel.js';
+import { IQuickDiffService } from '../../../../scm/common/quickDiff.js';
 import { MultibufferFileItem, MultibufferModel } from '../../../browser/multibuffer/multibufferModel.js';
 import { MultibufferWidget } from '../../../browser/multibuffer/multibufferWidget.js';
 
@@ -68,6 +70,9 @@ suite('Multibuffer Widget', () => {
 	setup(() => {
 		instantiationService = workbenchInstantiationService(undefined, disposables);
 		instantiationService.stub(IUserInteractionService, new MockUserInteractionService(false));
+		// The files are not in a repository: they get no git diff indicators
+		instantiationService.stub(IQuickDiffModelService, { createQuickDiffModelReference: () => undefined });
+		instantiationService.stub(IQuickDiffService, {});
 		textModelService = instantiationService.createInstance(CountingTextModelService);
 		instantiationService.stub(ITextModelService, textModelService);
 		const modelService = instantiationService.get(IModelService);

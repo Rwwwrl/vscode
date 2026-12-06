@@ -10,9 +10,10 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 |---|---|---|
 | top search bar, multibuffer search input | `.vsade-multibuffer-header`: a `MenuWorkbenchToolBar` (`vsade.multibuffer.headerToolbar`: Show Only Matching Lines / Show Lines Around Matches), a `ContextScopedFindInput` with Aa / ab / .* toggles, and the "N matches in M files" summary | `browser/multibuffer/multibufferEditor.ts` (`createEditor`, `createSearchInput`) |
 | file header | `.vsade-multibuffer-file-header`: collapse chevron, file icon + workspace-relative path (one `ResourceLabel` name, multi-root `folder • path`, outside the workspace `~/...`), "N matches", Open File / Open File to the Side (`vsade.multibuffer.fileToolbar`). Draggable like an editor tab. | `browser/multibuffer/multibufferFileTemplate.ts` (`renderLabel`, `createBinding`) |
-| excerpt | The `CodeEditorWidget` of one file with hidden areas outside its excerpts | `browser/multibuffer/multibufferFileTemplate.ts`, `common/multibuffer/multibufferExcerpts.ts` |
+| excerpt | The `CodeEditorWidget` of one file with hidden areas outside its excerpts. Its gutter matches the editor of the file: folding is off, but `lineDecorationsWidth` keeps the 16px of the folding controls, and `lineNumbersMinChars` is 3 as in `textEditor.ts` | `browser/multibuffer/multibufferFileTemplate.ts`, `common/multibuffer/multibufferExcerpts.ts` |
 | hidden lines row, "N hidden lines" | The separator view zone between excerpts, with expand up/down | `browser/multibuffer/multibufferFileTemplate.ts` (`.vsade-multibuffer-separator`) |
 | multibuffer Cmd+F, find widget | A `SimpleFindWidget` subclass that finds in the shown lines of all files; replaces the stock editor find, which is removed from the excerpts' contributions. Follows `editor.find.cursorMoveOnType`: when it is `false`, typing only highlights ("? of N") and Enter or the arrows move. | `browser/multibuffer/multibufferFindWidget.ts`, `common/multibuffer/multibufferFind.ts` |
+| git diff indicators, gutter indicators | The added / changed / removed bars in the gutter of each excerpt, the same as in the editor of the file (the quick diff: uncommitted changes, staged ones dimmer). Upstream only decorates the editors of editor tabs, so `MultibufferQuickDiffDecorator` puts them on an excerpt editor while its file is on screen, with upstream's `dirty-diff-*` classes; follows `scm.diffDecorations` (`all` or `gutter`), `scm.diffDecorationsGutterPattern`, width and visibility. Clicking one opens upstream's diff peek (its editor contribution is in the excerpts). | `browser/multibuffer/multibufferQuickDiff.ts`, `common/multibuffer/multibufferQuickDiff.ts` |
 | match highlight | Decoration `vsade-multibuffer-match` on the search or reference matches; green by default so it differs from the Cmd+F matches, which use upstream's find decorations | `browser/multibuffer/multibufferColors.ts` |
 
 ## Commands
@@ -59,6 +60,7 @@ The view state of the input (`IMultibufferViewState`) keeps the scroll and the f
 - `browser/multibuffer/multibufferEditor.ts`, `multibufferEditorInput.ts`: the pane with its top bar, and the input (tab title "{query} (N matches in M files)").
 - `browser/multibuffer/multibufferWidget.ts`: virtualized list of file templates.
 - `browser/multibuffer/multibufferFileTemplate.ts`: file header, excerpt editor, hidden lines rows, find decorations.
+- `browser/multibuffer/multibufferQuickDiff.ts`: the git diff indicators of an excerpt editor; `common/multibuffer/multibufferQuickDiff.ts` picks the changes to show.
 - `browser/multibuffer/multibufferModel.ts`, `multibufferSources.ts` (references grouped per file), `multibufferTextSearch.ts` (workspace folders as roots, or the files of a search scope).
 - `common/multibuffer/`: ids, excerpt maths, find, search result mapping.
 - `browser/multibuffer/media/multibuffer.css`.
@@ -69,4 +71,4 @@ None; fork-owned files only.
 
 ## Tests
 
-`test/browser/multibuffer/multibufferWidget.test.ts` (shown/hidden lines, edits, expand, focus after switching back, dispose), `multibufferSources.test.ts`, `test/common/multibuffer/multibufferExcerpts.test.ts`, `multibufferFind.test.ts`, `multibufferService.test.ts` (closed list and its storage). No test covers header text or colours.
+`test/browser/multibuffer/multibufferWidget.test.ts` (shown/hidden lines, edits, expand, focus after switching back, dispose), `multibufferSources.test.ts`, `test/common/multibuffer/multibufferExcerpts.test.ts`, `multibufferFind.test.ts`, `multibufferQuickDiff.test.ts`, `multibufferService.test.ts` (closed list and its storage). No test covers header text or colours.
