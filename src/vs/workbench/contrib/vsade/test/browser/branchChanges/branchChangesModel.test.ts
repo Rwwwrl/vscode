@@ -132,6 +132,37 @@ suite('Branch changes model', () => {
 		});
 	});
 
+	test('reads the changes of the whole branch on request, whatever commits are selected', async () => {
+		const disposables = store.add(new DisposableStore());
+		const historyProvider = new TestHistoryProvider();
+		const git = new TestGit();
+		const model = createModel(historyProvider, git, disposables);
+		const paths = (changes: readonly { readonly uri: URI }[] | undefined) => changes?.map(change => change.uri.path);
+
+		// Not acquired: it reads the branch first
+		const unread = paths(await model.readAllChanges());
+
+		disposables.add(model.acquire());
+		model.selectCommits(['c3']);
+		await loaded(model, scope => scope?.kind === 'commits');
+		const withSelection = paths(await model.readAllChanges());
+
+		assert.deepStrictEqual({ unread, withSelection, shown: snapshot(model).changes }, {
+			unread: ['/repo/a.ts', '/repo/new.ts'],
+			withSelection: ['/repo/a.ts', '/repo/new.ts'],
+			shown: ['A /repo/c3.ts'],
+		});
+	});
+
+	test('reads no changes of the whole branch without a base', async () => {
+		const disposables = store.add(new DisposableStore());
+		const historyProvider = new TestHistoryProvider();
+		historyProvider.historyItemBaseRef.set(undefined, undefined);
+		const model = createModel(historyProvider, new TestGit(), disposables);
+
+		assert.deepStrictEqual({ changes: await model.readAllChanges(), state: model.state.get() }, { changes: undefined, state: BranchChangesState.NoBase });
+	});
+
 	test('has no base when none is set, detected or tracked', async () => {
 		const disposables = store.add(new DisposableStore());
 		const historyProvider = new TestHistoryProvider();

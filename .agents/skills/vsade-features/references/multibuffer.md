@@ -1,6 +1,6 @@
 # Multibuffer
 
-A Zed-style editor tab that stacks excerpts of real files: the lines around each match, with the rest hidden. Sources are a workspace text search or Find All References. Excerpts are read-only views of the real text models, so language features and editor keybindings work inside them. Files near the viewport load ahead of scrolling.
+A Zed-style editor tab that stacks excerpts of real files: the lines around each match, with the rest hidden. Sources are a workspace text search, a text search of only the files changed on the branch, or Find All References. Excerpts are read-only views of the real text models, so language features and editor keybindings work inside them. Files near the viewport load ahead of scrolling.
 
 Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 
@@ -19,7 +19,8 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 
 | Id | Title | Keys / menus |
 |---|---|---|
-| `vsade.multibuffer.search` | Multibuffer: Search in Multibuffer | Command Palette; optional string argument is the pattern |
+| `vsade.multibuffer.search` | Multibuffer: Search in Multibuffer | Command Palette; optional string argument is the pattern. The owner binds `space s t` to it in which-key. |
+| `vsade.multibuffer.searchBranchChanges` | Multibuffer: Search Branch Changes in Multibuffer | Command Palette; optional string argument is the pattern. The owner binds `space g t` to it in which-key. See Search Scope below. |
 | `vsade.multibuffer.findReferences` | Multibuffer: Find All References in Multibuffer | Editor context menu (`navigation`, 1.46) |
 | `vsade.multibuffer.find` / `findNext` / `findPrevious` / `closeFind` | Find in Multibuffer, ... | Cmd+F, Cmd+G / F3, Shift+Cmd+G / Shift+F3, Escape, inside a multibuffer |
 | `vsade.multibuffer.openFile` / `openFileToSide` | Open File, Open File to the Side | File header toolbar, editor context menu in a multibuffer |
@@ -34,9 +35,13 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 - Editor id `vsade.multibuffer.editor`, input type `vsade.multibuffer.input`.
 - Storage key `vsade.multibuffer.closed` (workspace, machine): the closed multibuffers, at most 20.
 
+## Search Scope
+
+A text search multibuffer has an optional `MultibufferSearchScope` (`common/multibuffer/multibuffer.ts`), part of its source. `branchChanges` searches only the files of the whole branch of the Branch Changes view's repository ([branch-changes.md](branch-changes.md)): committed, staged, unstaged and untracked, deleted files left out, whatever commits are selected in its History pane. The whole working tree content of those files is searched, not only the changed lines. `MultibufferTextSearch.getScopeFiles` reads the list again on each search (`BranchChangesModel.readAllChanges`) and passes it as `changedFileUris` to upstream's `QueryBuilder.text`, which limits the folder queries to those files. Without a git repository, without a base or without changed files the summary says so and nothing is searched. Tab title `Search Branch Changes: {query}`, input placeholder "Search the files changed on the branch".
+
 ## Closed Multibuffers
 
-`IMultibufferService` (`common/multibuffer/multibufferService.ts`, `browser/multibuffer/multibufferService.ts`) opens every multibuffer (the commands call `openTextSearch` / `openReferences`) and tracks it. When a multibuffer closes, and for every open one when the window shuts down or reloads (a multibuffer input has no serializer), it remembers its source: the query with its Aa / ab / .* flags, or the file and position of the symbol of a references multibuffer. `reopen` runs the search or the reference lookup again; nothing of the cursor or scroll is kept. A text search without a query is not remembered. The editor history picker lists them ([editor-history.md](editor-history.md)).
+`IMultibufferService` (`common/multibuffer/multibufferService.ts`, `browser/multibuffer/multibufferService.ts`) opens every multibuffer (the commands call `openTextSearch` / `openReferences`) and tracks it. When a multibuffer closes, and for every open one when the window shuts down or reloads (a multibuffer input has no serializer), it remembers its source: the query with its Aa / ab / .* flags and its search scope, or the file and position of the symbol of a references multibuffer. `reopen` runs the search or the reference lookup again; nothing of the cursor or scroll is kept. A text search without a query is not remembered. The editor history picker lists them ([editor-history.md](editor-history.md)).
 
 ## Loading Files
 
@@ -54,7 +59,7 @@ The view state of the input (`IMultibufferViewState`) keeps the scroll and the f
 - `browser/multibuffer/multibufferEditor.ts`, `multibufferEditorInput.ts`: the pane with its top bar, and the input (tab title "{query} (N matches in M files)").
 - `browser/multibuffer/multibufferWidget.ts`: virtualized list of file templates.
 - `browser/multibuffer/multibufferFileTemplate.ts`: file header, excerpt editor, hidden lines rows, find decorations.
-- `browser/multibuffer/multibufferModel.ts`, `multibufferSources.ts` (references grouped per file), `multibufferTextSearch.ts` (workspace folders as roots).
+- `browser/multibuffer/multibufferModel.ts`, `multibufferSources.ts` (references grouped per file), `multibufferTextSearch.ts` (workspace folders as roots, or the files of a search scope).
 - `common/multibuffer/`: ids, excerpt maths, find, search result mapping.
 - `browser/multibuffer/media/multibuffer.css`.
 

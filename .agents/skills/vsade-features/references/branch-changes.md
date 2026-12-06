@@ -11,6 +11,8 @@ A side bar view container, **Branch Changes** (activity bar icon right after Sou
 - **Dim committed lines**: in a diff of the whole branch (merge base ↔ working tree), lines changed by commits already on the branch are drawn with dimmer diff colors and lines changed by uncommitted edits keep the normal bright colors. Inline-mode deleted rows and the overview ruler are not dimmed per line.
 - **Agent Dock commit references**: a file dragged from Changes, a diff tab dragged, or lines selected (badge, Insert Selection) in a diff of selected commits insert `commit: a1b2c3d4, file = path lines: 10-18` or `commits: 0f1e2d3c^..a1b2c3d4, file = path lines: 10-18` instead of a file reference; see [agent-dock.md](agent-dock.md). Whole-branch diffs insert plain file references, as their right side is the working tree file.
 
+**Search Branch Changes in Multibuffer** (`vsade.multibuffer.searchBranchChanges`, the owner's `space g t`) text-searches only the files of the whole branch in a multibuffer, through `BranchChangesModel.readAllChanges()`; see the Search Scope of [multibuffer.md](multibuffer.md).
+
 The view follows the active repository of Source Control (`ISCMViewService.activeRepository`, already filtered by the fork's repository order), or the first git repository.
 
 ## Commands

@@ -15,7 +15,7 @@ import { INotificationService } from '../../../../../platform/notification/commo
 import { IStorageService, StorageScope, StorageTarget, WillSaveStateReason } from '../../../../../platform/storage/common/storage.js';
 import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { IEditorService, PreferredGroup } from '../../../../services/editor/common/editorService.js';
-import { IMultibufferFileMatches, IMultibufferReferencesOrigin, IMultibufferTextQuery, isSameMultibufferSource, MultibufferSettingId, MultibufferSource } from '../../common/multibuffer/multibuffer.js';
+import { IMultibufferFileMatches, IMultibufferReferencesOrigin, IMultibufferTextQuery, isSameMultibufferSource, MultibufferSearchScope, MultibufferSettingId, MultibufferSource } from '../../common/multibuffer/multibuffer.js';
 import { addClosedMultibuffer, deserializeClosedMultibuffers, IClosedMultibuffer, IMultibufferService, MULTIBUFFER_CLOSED_STORAGE_KEY, serializeClosedMultibuffers } from '../../common/multibuffer/multibufferService.js';
 import { MultibufferEditorInput } from './multibufferEditorInput.js';
 import { MultibufferModel } from './multibufferModel.js';
@@ -67,9 +67,9 @@ export class MultibufferService extends Disposable implements IMultibufferServic
 		return this.configurationService.getValue<number>(MultibufferSettingId.ContextLines) ?? 6;
 	}
 
-	async openTextSearch(query: IMultibufferTextQuery, group?: PreferredGroup): Promise<void> {
-		const model = new MultibufferModel(getTextSearchTitle(query), [], this.contextLines);
-		const search = this.instantiationService.createInstance(MultibufferTextSearch, model);
+	async openTextSearch(query: IMultibufferTextQuery, group?: PreferredGroup, scope?: MultibufferSearchScope): Promise<void> {
+		const model = new MultibufferModel(getTextSearchTitle(query, scope), [], this.contextLines);
+		const search = this.instantiationService.createInstance(MultibufferTextSearch, model, scope);
 		const input = new MultibufferEditorInput(model, search);
 		// The search starts before the editor opens, which then shows its query and focuses its results
 		const running = query.pattern ? search.run(query) : undefined;
@@ -99,7 +99,7 @@ export class MultibufferService extends Disposable implements IMultibufferServic
 	async reopen(closed: IClosedMultibuffer, group?: PreferredGroup): Promise<void> {
 		const source = closed.source;
 		if (source.kind === 'textSearch') {
-			return this.openTextSearch(source.query, group);
+			return this.openTextSearch(source.query, group, source.scope);
 		}
 
 		const origin = source.origin;

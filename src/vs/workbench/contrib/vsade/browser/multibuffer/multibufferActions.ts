@@ -21,7 +21,7 @@ import { ServicesAccessor } from '../../../../../platform/instantiation/common/i
 import { KeybindingWeight } from '../../../../../platform/keybinding/common/keybindingsRegistry.js';
 import { WorkbenchStateContext } from '../../../../common/contextkeys.js';
 import { ACTIVE_GROUP, IEditorService, SIDE_GROUP } from '../../../../services/editor/common/editorService.js';
-import { IMultibufferOpenFileContext, isMultibufferOpenFileContext, MultibufferCommandId, MultibufferContext, MultibufferFileToolbarMenu, MultibufferFindVisibleContext, MultibufferHeaderToolbarMenu, MultibufferMatchLinesOnlyContext } from '../../common/multibuffer/multibuffer.js';
+import { IMultibufferOpenFileContext, isMultibufferOpenFileContext, MultibufferCommandId, MultibufferContext, MultibufferSearchScope, MultibufferFileToolbarMenu, MultibufferFindVisibleContext, MultibufferHeaderToolbarMenu, MultibufferMatchLinesOnlyContext } from '../../common/multibuffer/multibuffer.js';
 import { IMultibufferService } from '../../common/multibuffer/multibufferService.js';
 import { MultibufferEditor } from './multibufferEditor.js';
 import { findReferencesByFile } from './multibufferSources.js';
@@ -96,6 +96,31 @@ export class SearchInMultibufferAction extends Action2 {
 			isCaseSensitive: false,
 			isWordMatch: false,
 		});
+	}
+}
+
+/**
+ * Opens a new text search multibuffer that searches only the files changed on the current branch, as the Branch Changes
+ * view shows them for the whole branch, for its argument, or else waits for a query.
+ */
+export class SearchBranchChangesInMultibufferAction extends Action2 {
+	constructor() {
+		super({
+			id: MultibufferCommandId.SearchBranchChanges,
+			title: localize2('multibuffer.searchBranchChanges', "Search Branch Changes in Multibuffer"),
+			category: MULTIBUFFER_CATEGORY,
+			precondition: WorkbenchStateContext.notEqualsTo('empty'),
+			f1: true,
+		});
+	}
+
+	run(accessor: ServicesAccessor, pattern?: unknown): Promise<void> {
+		return accessor.get(IMultibufferService).openTextSearch({
+			pattern: typeof pattern === 'string' ? pattern : '',
+			isRegExp: false,
+			isCaseSensitive: false,
+			isWordMatch: false,
+		}, undefined, MultibufferSearchScope.BranchChanges);
 	}
 }
 

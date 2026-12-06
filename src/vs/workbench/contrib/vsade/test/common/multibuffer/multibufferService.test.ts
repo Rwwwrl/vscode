@@ -6,10 +6,15 @@
 import assert from 'assert';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
+import { MultibufferSearchScope } from '../../../common/multibuffer/multibuffer.js';
 import { addClosedMultibuffer, deserializeClosedMultibuffers, IClosedMultibuffer, MAX_CLOSED_MULTIBUFFERS, serializeClosedMultibuffers } from '../../../common/multibuffer/multibufferService.js';
 
 function search(pattern: string, lastActive: number, isCaseSensitive = false): IClosedMultibuffer {
 	return { source: { kind: 'textSearch', query: { pattern, isRegExp: false, isCaseSensitive, isWordMatch: false } }, title: `Search: ${pattern}`, lastActive };
+}
+
+function searchBranchChanges(pattern: string, lastActive: number): IClosedMultibuffer {
+	return { source: { kind: 'textSearch', query: { pattern, isRegExp: false, isCaseSensitive: false, isWordMatch: false }, scope: MultibufferSearchScope.BranchChanges }, title: `Search Branch Changes: ${pattern}`, lastActive };
 }
 
 function references(lineNumber: number, lastActive: number): IClosedMultibuffer {
@@ -31,22 +36,29 @@ suite('Multibuffer Closed Multibuffers', () => {
 		closed = addClosedMultibuffer(closed, references(4, 3));
 		closed = addClosedMultibuffer(closed, search('money', 2, true));
 		closed = addClosedMultibuffer(closed, search('money', 5));
+		closed = addClosedMultibuffer(closed, searchBranchChanges('money', 6));
 		const replaced = titles(closed);
 
 		for (let index = 0; index < MAX_CLOSED_MULTIBUFFERS + 5; index++) {
 			closed = addClosedMultibuffer(closed, search(`pattern ${index}`, 10 + index));
 		}
 		assert.deepStrictEqual({ replaced, capped: closed.length, last: closed[closed.length - 1].title }, {
-			replaced: ['Search: money', 'References 4', 'Search: money'],
+			replaced: ['Search Branch Changes: money', 'Search: money', 'References 4', 'Search: money'],
 			capped: MAX_CLOSED_MULTIBUFFERS,
 			last: 'Search: pattern 5',
 		});
 	});
 
 	test('stores and reads back the closed multibuffers, without the entries it cannot read', () => {
-		const closed = [search('money', 2, true), references(4, 1)];
+		const closed = [searchBranchChanges('money', 3), search('money', 2, true), references(4, 1)];
 		const stored = JSON.parse(serializeClosedMultibuffers(closed));
-		const raw = JSON.stringify([...stored, { kind: 'textSearch', title: 'Search', lastActive: 0, query: { pattern: '' } }, { kind: 'unknown' }, null]);
+		const raw = JSON.stringify([
+			...stored,
+			{ kind: 'textSearch', title: 'Search', lastActive: 0, query: { pattern: '' } },
+			{ kind: 'textSearch', title: 'Search Elsewhere: money', lastActive: 0, query: { pattern: 'money' }, scope: 'elsewhere' },
+			{ kind: 'unknown' },
+			null,
+		]);
 		assert.deepStrictEqual(deserializeClosedMultibuffers(raw), closed);
 		assert.deepStrictEqual([deserializeClosedMultibuffers(undefined), deserializeClosedMultibuffers('not json')], [[], []]);
 	});

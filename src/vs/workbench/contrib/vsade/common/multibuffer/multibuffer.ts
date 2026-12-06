@@ -37,6 +37,7 @@ export const MultibufferMatchLinesOnlyContext = new RawContextKey<boolean>('vsad
 export const enum MultibufferCommandId {
 	FindReferences = 'vsade.multibuffer.findReferences',
 	Search = 'vsade.multibuffer.search',
+	SearchBranchChanges = 'vsade.multibuffer.searchBranchChanges',
 	Find = 'vsade.multibuffer.find',
 	FindNext = 'vsade.multibuffer.findNext',
 	FindPrevious = 'vsade.multibuffer.findPrevious',
@@ -93,6 +94,17 @@ export interface IMultibufferTextQuery {
 	readonly isWordMatch: boolean;
 }
 
+/** The files a text search multibuffer searches, when not the whole workspace. */
+export const enum MultibufferSearchScope {
+	/** The files changed on the current branch, as the Branch Changes view shows them for the whole branch. */
+	BranchChanges = 'branchChanges',
+}
+
+/** Whether `value` is a {@link MultibufferSearchScope}, such as one read back from storage. */
+export function isMultibufferSearchScope(value: unknown): value is MultibufferSearchScope {
+	return value === MultibufferSearchScope.BranchChanges;
+}
+
 /** Where a references multibuffer came from: the symbol whose references it shows. */
 export interface IMultibufferReferencesOrigin {
 	readonly resource: URI;
@@ -103,13 +115,14 @@ export interface IMultibufferReferencesOrigin {
 
 /** What a multibuffer shows, by which it can be opened again once it was closed: by searching or looking it up again. */
 export type MultibufferSource =
-	| { readonly kind: 'textSearch'; readonly query: IMultibufferTextQuery }
+	| { readonly kind: 'textSearch'; readonly query: IMultibufferTextQuery; readonly scope?: MultibufferSearchScope }
 	| { readonly kind: 'references'; readonly origin: IMultibufferReferencesOrigin };
 
 /** Whether `a` and `b` open the same multibuffer. */
 export function isSameMultibufferSource(a: MultibufferSource, b: MultibufferSource): boolean {
 	if (a.kind === 'textSearch' && b.kind === 'textSearch') {
-		return a.query.pattern === b.query.pattern
+		return a.scope === b.scope
+			&& a.query.pattern === b.query.pattern
 			&& a.query.isRegExp === b.query.isRegExp
 			&& a.query.isCaseSensitive === b.query.isCaseSensitive
 			&& a.query.isWordMatch === b.query.isWordMatch;

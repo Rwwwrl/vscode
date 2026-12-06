@@ -8,7 +8,7 @@ import { URI, UriComponents } from '../../../../../base/common/uri.js';
 import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
 import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { PreferredGroup } from '../../../../services/editor/common/editorService.js';
-import { IMultibufferFileMatches, IMultibufferReferencesOrigin, IMultibufferTextQuery, isSameMultibufferSource, MultibufferSource } from './multibuffer.js';
+import { IMultibufferFileMatches, IMultibufferReferencesOrigin, IMultibufferTextQuery, isMultibufferSearchScope, isSameMultibufferSource, MultibufferSearchScope, MultibufferSource } from './multibuffer.js';
 
 /** The storage key of the closed multibuffers of a workspace. */
 export const MULTIBUFFER_CLOSED_STORAGE_KEY = 'vsade.multibuffer.closed';
@@ -33,8 +33,11 @@ export interface IMultibufferService {
 	/** Fires when the closed multibuffers change. */
 	readonly onDidChangeClosed: Event<void>;
 
-	/** Opens a new text search multibuffer, which searches the workspace for `query`, or waits for one without a pattern. */
-	openTextSearch(query: IMultibufferTextQuery, group?: PreferredGroup): Promise<void>;
+	/**
+	 * Opens a new text search multibuffer, which searches the workspace, or only the files of `scope`, for `query`, or
+	 * waits for one without a pattern.
+	 */
+	openTextSearch(query: IMultibufferTextQuery, group?: PreferredGroup, scope?: MultibufferSearchScope): Promise<void>;
 
 	/** Opens a new multibuffer with the references `files` to the symbol of `origin`. */
 	openReferences(origin: IMultibufferReferencesOrigin, files: readonly IMultibufferFileMatches[], group?: PreferredGroup): Promise<void>;
@@ -66,6 +69,7 @@ interface IStoredClosedMultibuffer {
 	readonly title: string;
 	readonly lastActive: number;
 	readonly query?: IMultibufferTextQuery;
+	readonly scope?: MultibufferSearchScope;
 	readonly resource?: UriComponents;
 	readonly lineNumber?: number;
 	readonly column?: number;
@@ -73,7 +77,7 @@ interface IStoredClosedMultibuffer {
 
 export function serializeClosedMultibuffers(closed: readonly IClosedMultibuffer[]): string {
 	return JSON.stringify(closed.map((entry): IStoredClosedMultibuffer => entry.source.kind === 'textSearch'
-		? { kind: 'textSearch', title: entry.title, lastActive: entry.lastActive, query: entry.source.query }
+		? { kind: 'textSearch', title: entry.title, lastActive: entry.lastActive, query: entry.source.query, ...(entry.source.scope ? { scope: entry.source.scope } : {}) }
 		: {
 			kind: 'references',
 			title: entry.title,
@@ -104,9 +108,14 @@ export function deserializeClosedMultibuffers(raw: string | undefined): IClosedM
 			continue;
 		}
 		const query = entry.query;
-		if (entry.kind === 'textSearch' && query && typeof query.pattern === 'string' && query.pattern) {
+		// A scope this version does not know is skipped rather than widened to the whole workspace
+		if (entry.kind === 'textSearch' && query && typeof query.pattern === 'string' && query.pattern && (entry.scope === undefined || isMultibufferSearchScope(entry.scope))) {
 			closed.push({
-				source: { kind: 'textSearch', query: { pattern: query.pattern, isRegExp: !!query.isRegExp, isCaseSensitive: !!query.isCaseSensitive, isWordMatch: !!query.isWordMatch } },
+				source: {
+					kind: 'textSearch',
+					query: { pattern: query.pattern, isRegExp: !!query.isRegExp, isCaseSensitive: !!query.isCaseSensitive, isWordMatch: !!query.isWordMatch },
+					...(entry.scope ? { scope: entry.scope } : {}),
+				},
 				title: entry.title,
 				lastActive: entry.lastActive,
 			});

@@ -13,7 +13,7 @@ import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../../browser/e
 import { EditorExtensions } from '../../../../common/editor.js';
 import { MultibufferDoubleClickBehaviour, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
 import { IMultibufferService } from '../../common/multibuffer/multibufferService.js';
-import { CloseFindInMultibufferAction, ExpandExcerptDownAction, ExpandExcerptUpAction, FindInMultibufferAction, FindNextInMultibufferAction, FindPreviousInMultibufferAction, FindReferencesInMultibufferAction, OpenMultibufferFileAction, OpenMultibufferFileToSideAction, registerMultibufferFindImplementations, SearchInMultibufferAction, ShowExcerptsAction, ShowMatchLinesOnlyAction } from './multibufferActions.js';
+import { CloseFindInMultibufferAction, ExpandExcerptDownAction, ExpandExcerptUpAction, FindInMultibufferAction, FindNextInMultibufferAction, FindPreviousInMultibufferAction, FindReferencesInMultibufferAction, OpenMultibufferFileAction, OpenMultibufferFileToSideAction, registerMultibufferFindImplementations, SearchBranchChangesInMultibufferAction, SearchInMultibufferAction, ShowExcerptsAction, ShowMatchLinesOnlyAction } from './multibufferActions.js';
 import { MultibufferEditor } from './multibufferEditor.js';
 import { MultibufferEditorInput } from './multibufferEditorInput.js';
 import { MultibufferService } from './multibufferService.js';
@@ -29,6 +29,7 @@ registerSingleton(IMultibufferService, MultibufferService, InstantiationType.Del
 
 registerAction2(FindReferencesInMultibufferAction);
 registerAction2(SearchInMultibufferAction);
+registerAction2(SearchBranchChangesInMultibufferAction);
 registerAction2(FindInMultibufferAction);
 registerAction2(FindNextInMultibufferAction);
 registerAction2(FindPreviousInMultibufferAction);

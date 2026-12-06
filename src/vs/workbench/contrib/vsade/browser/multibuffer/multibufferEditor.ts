@@ -30,7 +30,7 @@ import { IThemeService } from '../../../../../platform/theme/common/themeService
 import { EditorPane } from '../../../../browser/parts/editor/editorPane.js';
 import { IEditorOpenContext } from '../../../../common/editor.js';
 import { IEditorGroup } from '../../../../services/editor/common/editorGroupsService.js';
-import { IMultibufferOpenFileContext, IMultibufferTextQuery, MULTIBUFFER_EDITOR_ID, MultibufferContext, MultibufferHeaderToolbarMenu, MultibufferMatchLinesOnlyContext, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
+import { IMultibufferOpenFileContext, IMultibufferTextQuery, MULTIBUFFER_EDITOR_ID, MultibufferContext, MultibufferHeaderToolbarMenu, MultibufferMatchLinesOnlyContext, MultibufferSearchScope, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
 import { MultibufferEditorInput } from './multibufferEditorInput.js';
 import { MultibufferFindWidget } from './multibufferFindWidget.js';
 import { MultibufferModel } from './multibufferModel.js';
@@ -45,6 +45,13 @@ const SEARCH_HEADER_HEIGHT = 36;
 
 /** How long a text search multibuffer waits after the query was typed before it searches. */
 const SEARCH_ON_TYPE_DELAY = 300;
+
+/** The placeholder of the query input of a text search multibuffer, which tells what it searches. */
+function getSearchPlaceholder(scope: MultibufferSearchScope | undefined): string {
+	return scope === MultibufferSearchScope.BranchChanges
+		? localize('multibuffer.searchBranchChangesPlaceholder', "Search the files changed on the branch")
+		: localize('multibuffer.searchPlaceholder', "Search the workspace");
+}
 
 /**
  * The editor of multibuffers. Its control is the editor of the file with the focus, so that the commands of the active
@@ -169,7 +176,7 @@ export class MultibufferEditor extends EditorPane {
 	private createSearchInput(container: HTMLElement): void {
 		const searchInput = this.searchInput = this._register(new ContextScopedFindInput(container, this.contextViewService, {
 			label: localize('multibuffer.searchInput', "Search"),
-			placeholder: localize('multibuffer.searchPlaceholder', "Search the workspace"),
+			placeholder: getSearchPlaceholder(undefined),
 			showCommonFindToggles: true,
 			inputBoxStyles: defaultInputBoxStyles,
 			toggleStyles: defaultToggleStyles,
@@ -219,6 +226,7 @@ export class MultibufferEditor extends EditorPane {
 			this.searchInput.setRegex(query.isRegExp);
 			this.searchInput.setCaseSensitive(query.isCaseSensitive);
 			this.searchInput.setWholeWords(query.isWordMatch);
+			this.searchInput.inputBox.setPlaceHolder(getSearchPlaceholder(input.search?.scope));
 		}
 		// The files bind where the multibuffer was scrolled to, rather than at its top first: it has no height until then
 		const dimension = this.dimension.get();

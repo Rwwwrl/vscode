@@ -61,7 +61,10 @@ export class MultibufferEditorInput extends EditorInput {
 	getSource(): MultibufferSource | undefined {
 		if (this.search) {
 			const query = this.search.query.get();
-			return query.pattern ? { kind: 'textSearch', query } : undefined;
+			if (!query.pattern) {
+				return undefined;
+			}
+			return this.search.scope ? { kind: 'textSearch', query, scope: this.search.scope } : { kind: 'textSearch', query };
 		}
 		return this.referencesOrigin ? { kind: 'references', origin: this.referencesOrigin } : undefined;
 	}

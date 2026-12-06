@@ -8,7 +8,7 @@ import { structuralEquals } from '../../../../../base/common/equals.js';
 import { onUnexpectedError } from '../../../../../base/common/errors.js';
 import { LRUCache } from '../../../../../base/common/map.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { autorun, derivedOpts, IObservable, observableValue, transaction } from '../../../../../base/common/observable.js';
+import { autorun, derivedOpts, IObservable, observableValue, transaction, waitForState } from '../../../../../base/common/observable.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { ISCMHistoryItem, ISCMHistoryItemRef, ISCMHistoryProvider } from '../../../scm/common/history.js';
@@ -187,6 +187,22 @@ export class BranchChangesModel extends Disposable {
 		// A new scope reads its changes on its own; the same scope does not
 		if (this.scope.get() === scope) {
 			await this.loadChanges();
+		}
+	}
+
+	/**
+	 * The changes of the whole branch, from its merge base to the working tree, whatever commits
+	 * are selected; undefined when the branch has no merge base (no history or no base). Reads git
+	 * first when the model is not up to date.
+	 */
+	async readAllChanges(): Promise<readonly IBranchChange[] | undefined> {
+		const user = this.acquire();
+		try {
+			await waitForState(this.isLoading, loading => !loading);
+			const mergeBase = this._mergeBase.get();
+			return mergeBase ? await this.readChanges({ kind: 'all', mergeBase }) : undefined;
+		} finally {
+			user.dispose();
 		}
 	}
 
