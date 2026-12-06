@@ -24,7 +24,7 @@ import { MultiDiffEditorInput } from '../../../multiDiffEditor/browser/multiDiff
 import { TerminalDataTransfers } from '../../../terminal/browser/terminal.js';
 import { TerminalEditorInput } from '../../../terminal/browser/terminalEditorInput.js';
 import { WebviewInput } from '../../../webviewPanel/browser/webviewEditorInput.js';
-import { AGENT_DOCK_SELECTION_DATA_TRANSFER, AgentDockDropTargetKind, getAgentDockDropTargetKind, IAgentDockSelection, isAgentDockFileDrag, normalizeAgentDockDropResources, parseAgentDockSelection } from '../../common/agentDock/agentDockDrop.js';
+import { AGENT_DOCK_COMMITS_DATA_TRANSFER, AGENT_DOCK_SELECTION_DATA_TRANSFER, AgentDockDropTargetKind, getAgentDockDropTargetKind, IAgentDockDropEntry, IAgentDockSelection, isAgentDockFileDrag, normalizeAgentDockDropResources, parseAgentDockCommits, parseAgentDockSelection, resolveAgentDockDropResources } from '../../common/agentDock/agentDockDrop.js';
 import { AgentDockInsertPayload, IAgentDockInsertService } from './agentDockInsertService.js';
 import { AgentDockPreviewDrag } from './agentDockPreviewDrag.js';
 import { describeAgentDockEditor, IAgentDockService } from './agentDockService.js';
@@ -172,7 +172,7 @@ export class AgentDockDropController extends Disposable {
 		const draggedEditors = this.editorTransfer.getData(DraggedEditorIdentifier.prototype) ?? [];
 
 		return isAgentDockFileDrag({
-			carriesSelection: containsDragType(e, AGENT_DOCK_SELECTION_DATA_TRANSFER),
+			carriesSelection: containsDragType(e, AGENT_DOCK_SELECTION_DATA_TRANSFER, AGENT_DOCK_COMMITS_DATA_TRANSFER),
 			carriesResources: containsDragType(e, DataTransfers.RESOURCES, DataTransfers.FILES, DataTransfers.INTERNAL_URI_LIST, CodeDataTransfers.EDITORS, CodeDataTransfers.FILES)
 				|| draggedEditors.some(({ identifier }) => normalizeAgentDockDropResources(this.getEditorResources(identifier.editor)).length > 0),
 			draggingGroup: this.groupTransfer.hasData(DraggedEditorGroupIdentifier.prototype),
@@ -256,15 +256,22 @@ export class AgentDockDropController extends Disposable {
 			return selection ? { kind: 'selection', selection } : undefined;
 		}
 
+		const commitsData = e.dataTransfer?.getData(AGENT_DOCK_COMMITS_DATA_TRANSFER);
+		if (commitsData) {
+			const commits = parseAgentDockCommits(commitsData);
+			return commits ? { kind: 'commits', commits } : undefined;
+		}
+
 		const resources = this.resolveResources(e);
 		return resources.length ? { kind: 'resources', resources } : undefined;
 	}
 
 	/**
 	 * The files of a drop: the modified file of a dragged diff editor, every file of a dragged editor of several diffs,
-	 * and the folders dragged from the Explorer too.
+	 * and the folders dragged from the Explorer too. The document of a commit, such as the modified side of a diff of the
+	 * Branch Changes view, stays with its commit.
 	 */
-	private resolveResources(e: DragEvent): URI[] {
+	private resolveResources(e: DragEvent): IAgentDockDropEntry[] {
 		const resources: URI[] = [];
 
 		const draggedEditors = this.editorTransfer.getData(DraggedEditorIdentifier.prototype);
@@ -291,7 +298,7 @@ export class AgentDockDropController extends Disposable {
 			}
 		}
 
-		return normalizeAgentDockDropResources(resources);
+		return resolveAgentDockDropResources(resources);
 	}
 
 	/**
