@@ -1,0 +1,126 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.vsade-branch-changes-history {
+	position: relative;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-history-list {
+	flex: 1;
+	min-height: 0;
+}
+
+/* The row of the whole branch, above the commits, styled like a row of the list */
+.vsade-branch-changes-history .vsade-branch-changes-all {
+	/* the basis sets the height in the column, over the full height of the rows of the list */
+	flex: 0 0 44px;
+	/* the rows of the list are inset by their own padding */
+	padding-left: 12px;
+	cursor: pointer;
+	outline-offset: -1px;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-all.vsade-branch-changes-commit.hidden {
+	display: none;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-all:hover {
+	background-color: var(--vscode-list-hoverBackground);
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-all.selected {
+	background-color: var(--vscode-list-inactiveSelectionBackground);
+	color: var(--vscode-list-inactiveSelectionForeground);
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-all:focus {
+	outline: 1px solid var(--vscode-list-focusOutline);
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-history-message {
+	position: absolute;
+	/* below the All Branch Changes row */
+	top: 44px;
+	left: 0;
+	right: 0;
+	padding: 8px 12px;
+	color: var(--vscode-descriptionForeground);
+	pointer-events: none;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-history-message.hidden {
+	display: none;
+}
+
+.vsade-branch-changes-history .monaco-list-row .vsade-branch-changes-commit,
+.vsade-branch-changes-history .vsade-branch-changes-all.vsade-branch-changes-commit {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	height: 100%;
+	padding: 0 12px 0 8px;
+	box-sizing: border-box;
+	gap: 2px;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-commit .subject {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	line-height: 18px;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-commit .details {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	overflow: hidden;
+	white-space: nowrap;
+	font-size: 12px;
+	line-height: 16px;
+	color: var(--vscode-descriptionForeground);
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-commit .details .avatar {
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	overflow: hidden;
+	font-size: 16px;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-commit .details .avatar img {
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-commit .details .author {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-commit .details .time,
+.vsade-branch-changes-history .vsade-branch-changes-commit .details .hash,
+.vsade-branch-changes-history .vsade-branch-changes-commit .details .separator {
+	flex-shrink: 0;
+}
+
+.vsade-branch-changes-history .vsade-branch-changes-commit .details .hash {
+	font-family: var(--monaco-monospace-font);
+}
+
+.vsade-branch-changes-history .monaco-list.focused .monaco-list-row.selected .vsade-branch-changes-commit .details {
+	color: inherit;
+	opacity: 0.8;
+}

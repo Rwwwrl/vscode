@@ -19,19 +19,25 @@ import { IEditorService } from '../../../../services/editor/common/editorService
 import { TerminalEditorInput } from '../../../terminal/browser/terminalEditorInput.js';
 import { WebviewInput } from '../../../webviewPanel/browser/webviewEditorInput.js';
 import { AgentDockSettingId, AgentDockTerminalSelectionDrop } from '../../common/agentDock/agentDock.js';
-import { AgentDockDropTargetKind, createClaudeCodeInsertAtMentionMessage, createCodexAddContextFileMessage, getAgentDockDropTargetKind, getAgentDockMention, getAgentDockRelativePath, getAgentDockSelectionMention, getAgentDockTerminalPath, IAgentDockSelection, ICodexAddContextFileMessage, locateAgentDockSelection } from '../../common/agentDock/agentDockDrop.js';
+import { AgentDockDropTargetKind, createClaudeCodeInsertAtMentionMessage, createCodexAddContextFileMessage, createCodexInsertComposerTextMessage, formatAgentDockCommitReference, formatAgentDockCommits, getAgentDockCommitPath, getAgentDockDropTargetKind, getAgentDockMention, getAgentDockRelativePath, getAgentDockSelectionMention, getAgentDockTerminalPath, IAgentDockCommit, IAgentDockCommits, IAgentDockDropEntry, IAgentDockSelection, ICodexAddContextFileMessage, ICodexInsertComposerTextMessage, locateAgentDockSelection } from '../../common/agentDock/agentDockDrop.js';
 import { describeAgentDockEditor, IAgentDockService } from './agentDockService.js';
 
 export const IAgentDockInsertService = createDecorator<IAgentDockInsertService>('vsadeAgentDockInsertService');
 
-/** What goes into a tab of the dock: files, or the selection of an editor. */
+/**
+ * What goes into a tab of the dock: files, the selection of an editor, or commits (inserted as `commit: a1b2c3d4` text). What is of a commit, such as a file of the diff
+ * of a commit, goes in as a reference to the commit (see {@link formatAgentDockCommitReference}) instead of a path.
+ */
 export type AgentDockInsertPayload =
-	| { readonly kind: 'resources'; readonly resources: readonly URI[] }
-	| { readonly kind: 'selection'; readonly selection: IAgentDockSelection };
+	| { readonly kind: 'resources'; readonly resources: readonly IAgentDockDropEntry[] }
+	| { readonly kind: 'selection'; readonly selection: IAgentDockSelection }
+	| { readonly kind: 'commits'; readonly commits: IAgentDockCommits };
 
 /**
  * Inserts references to files and to selected lines into the tabs of the Agent Dock: a terminal gets them typed in,
- * Claude Code an @-mention of each in its chat input, and Codex each as context of the message being written.
+ * Claude Code an @-mention of each in its chat input, and Codex each as context of the message being written. References to
+ * commits go in as text: typed into the terminal, inserted into the chat input of Claude Code, and inserted into the
+ * message being written in Codex.
  */
 export interface IAgentDockInsertService {
 	readonly _serviceBrand: undefined;
@@ -79,7 +85,9 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 		group.focus();
 
 		const kind = getAgentDockDropTargetKind(describeAgentDockEditor(editor));
-		if (kind === AgentDockDropTargetKind.Terminal && editor instanceof TerminalEditorInput) {
+		if (payload.kind === 'commits') {
+			await this.insertText(kind, editor, formatAgentDockCommits(payload.commits));
+		} else if (kind === AgentDockDropTargetKind.Terminal && editor instanceof TerminalEditorInput) {
 			if (payload.kind === 'selection') {
 				await this.insertSelectionIntoTerminal(editor, payload.selection);
 			} else {
@@ -154,14 +162,17 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 		return this.agentDockService.getPart().part.groups.find(group => group.activeEditor === editor);
 	}
 
-	/** Pastes the paths, as a drop of files into a terminal of the system does, followed by a space to type on. */
-	private async insertIntoTerminal(editor: TerminalEditorInput, resources: readonly URI[]): Promise<void> {
+	/**
+	 * Pastes the paths, as a drop of files into a terminal of the system does, and the references to commits, followed by a
+	 * space to type on.
+	 */
+	private async insertIntoTerminal(editor: TerminalEditorInput, resources: readonly IAgentDockDropEntry[]): Promise<void> {
 		const instance = editor.terminalInstance;
 		if (!instance) {
 			return;
 		}
 
-		const paths = await Promise.all(resources.map(resource => instance.preparePathForShell(resource.fsPath)));
+		const paths = await Promise.all(resources.map(({ resource, commit }) => commit ? this.getCommitReference(resource, commit) : instance.preparePathForShell(resource.fsPath)));
 		await instance.sendText(`${paths.join(' ')} `, false, true);
 	}
 
@@ -180,6 +191,11 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 			return;
 		}
 
+		if (selection.commit) {
+			await instance.sendText(`${this.getSelectionCommitReference(selection, selection.commit)} `, false, true);
+			return;
+		}
+
 		const range = await this.locateSelection(selection);
 		if (!range) {
 			return;
@@ -195,9 +211,19 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 		await instance.sendText(`${mention} `, false, true);
 	}
 
-	/** Inserts an @-mention of each file into the chat input, as Claude Code's own "Insert @-Mention" command does. */
-	private async insertIntoClaudeCode(editor: WebviewInput, resources: readonly URI[]): Promise<void> {
-		for (const resource of resources) {
+	/**
+	 * Inserts an @-mention of each file into the chat input, as Claude Code's own "Insert @-Mention" command does, and the
+	 * reference to a commit as the text of one, which the chat input takes as it is.
+	 */
+	private async insertIntoClaudeCode(editor: WebviewInput, resources: readonly IAgentDockDropEntry[]): Promise<void> {
+		for (const { resource, commit } of resources) {
+			if (commit) {
+				if (!await this.postMention(editor, this.getCommitReference(resource, commit), resource.fsPath)) {
+					return;
+				}
+				continue;
+			}
+
 			const path = this.getClaudeCodePath(resource);
 			const mention = getAgentDockMention(path);
 			if (!mention) {
@@ -213,6 +239,11 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 
 	/** Inserts an @-mention of the selected lines into the chat input, as Claude Code's own "Insert @-Mention" command does. */
 	private async insertSelectionIntoClaudeCode(editor: WebviewInput, selection: IAgentDockSelection): Promise<void> {
+		if (selection.commit) {
+			await this.postMention(editor, this.getSelectionCommitReference(selection, selection.commit), selection.resource.fsPath);
+			return;
+		}
+
 		const range = await this.locateSelection(selection);
 		if (!range) {
 			return;
@@ -228,9 +259,19 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 		await this.postMention(editor, mention, path);
 	}
 
-	/** Adds each file to the context of the message being written, as Codex's own "Add File to Codex Chat" command does. */
-	private async insertIntoCodex(editor: WebviewInput, resources: readonly URI[]): Promise<void> {
-		for (const resource of resources) {
+	/**
+	 * Adds each file to the context of the message being written, as Codex's own "Add File to Codex Chat" command does, and
+	 * inserts the reference to a commit as text into it.
+	 */
+	private async insertIntoCodex(editor: WebviewInput, resources: readonly IAgentDockDropEntry[]): Promise<void> {
+		for (const { resource, commit } of resources) {
+			if (commit) {
+				if (!await this.postCodexMessage(editor, createCodexInsertComposerTextMessage(`${this.getCommitReference(resource, commit)} `), resource)) {
+					return;
+				}
+				continue;
+			}
+
 			const isFolder = await this.isFolder(resource);
 			if (!await this.postCodexMessage(editor, createCodexAddContextFileMessage(resource, { kind: isFolder ? 'folder' : 'file' }), resource)) {
 				return;
@@ -240,6 +281,11 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 
 	/** Adds the selected lines to the context of the message being written, as Codex's own "Add to Codex Chat" command does. */
 	private async insertSelectionIntoCodex(editor: WebviewInput, selection: IAgentDockSelection): Promise<void> {
+		if (selection.commit) {
+			await this.postCodexMessage(editor, createCodexInsertComposerTextMessage(`${this.getSelectionCommitReference(selection, selection.commit)} `), selection.resource);
+			return;
+		}
+
 		const range = await this.locateSelection(selection);
 		if (range) {
 			await this.postCodexMessage(editor, createCodexAddContextFileMessage(selection.resource, { kind: 'lines', ...range }), selection.resource);
@@ -254,13 +300,39 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 		}
 	}
 
-	private async postCodexMessage(editor: WebviewInput, message: ICodexAddContextFileMessage, resource: URI): Promise<boolean> {
+	private async postCodexMessage(editor: WebviewInput, message: ICodexAddContextFileMessage | ICodexInsertComposerTextMessage, resource: URI): Promise<boolean> {
 		if (await editor.webview.postMessage(message)) {
 			return true;
 		}
 
 		this.notificationService.error(localize('agentDock.codexContextFailed', "Could not add {0} to Codex.", resource.fsPath));
 		return false;
+	}
+
+	/**
+	 * Inserts `text` as it is, followed by a space to type on: typed into a terminal, into the chat input of Claude Code,
+	 * and into the message being written in Codex.
+	 */
+	private async insertText(kind: AgentDockDropTargetKind | undefined, editor: EditorInput, text: string): Promise<void> {
+		if (kind === AgentDockDropTargetKind.Terminal && editor instanceof TerminalEditorInput) {
+			await editor.terminalInstance?.sendText(`${text} `, false, true);
+		} else if (kind === AgentDockDropTargetKind.ClaudeCode && editor instanceof WebviewInput) {
+			await this.postMention(editor, text, text);
+		} else if (kind === AgentDockDropTargetKind.Codex && editor instanceof WebviewInput) {
+			if (!await editor.webview.postMessage(createCodexInsertComposerTextMessage(`${text} `))) {
+				this.notificationService.error(localize('agentDock.codexTextFailed', "Could not insert {0} into Codex.", text));
+			}
+		}
+	}
+
+	/** The reference to the whole of `resource` in `commit`. */
+	private getCommitReference(resource: URI, commit: IAgentDockCommit): string {
+		return formatAgentDockCommitReference(commit, getAgentDockCommitPath(resource, commit));
+	}
+
+	/** The reference to the selected lines in `commit`, numbered as in the document of the commit, which are not located. */
+	private getSelectionCommitReference(selection: IAgentDockSelection, commit: IAgentDockCommit): string {
+		return formatAgentDockCommitReference(commit, getAgentDockCommitPath(selection.resource, commit), selection);
 	}
 
 	/**

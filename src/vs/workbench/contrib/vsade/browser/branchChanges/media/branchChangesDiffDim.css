@@ -1,0 +1,40 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/*
+ * Dimmed diff colors for the changes of a branch that are already committed.
+ *
+ * `vsade-branch-changes-dim` is set on the diff editor while it shows a diff from the merge base of
+ * the branch to the working tree file. The lines that carry uncommitted changes get a decoration with
+ * `vsade-branch-changes-bright` (a `.cdr` in the editor and a `.cmdr` in the gutter). Every line of the
+ * overlays is one element that holds all of its decorations, so the dimming applies to the
+ * decorations of the lines that have no such sibling, whatever the order they are rendered in.
+ * That leaves the bright lines, including their `char-insert` and `char-delete` highlights, with the
+ * colors of the theme. The selectors are more specific than the ones of the stock diff styles.
+ */
+
+.monaco-diff-editor.vsade-branch-changes-dim .view-overlays > div:not(:has(> .cdr.vsade-branch-changes-bright)) > .cdr.line-insert {
+	background-color: color-mix(in srgb, var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground)) 40%, transparent);
+}
+
+.monaco-diff-editor.vsade-branch-changes-dim .view-overlays > div:not(:has(> .cdr.vsade-branch-changes-bright)) > .cdr.char-insert {
+	background-color: color-mix(in srgb, var(--vscode-diffEditor-insertedTextBackground) 40%, transparent);
+}
+
+.monaco-diff-editor.vsade-branch-changes-dim .view-overlays > div:not(:has(> .cdr.vsade-branch-changes-bright)) > .cdr.line-delete {
+	background-color: color-mix(in srgb, var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground)) 40%, transparent);
+}
+
+.monaco-diff-editor.vsade-branch-changes-dim .view-overlays > div:not(:has(> .cdr.vsade-branch-changes-bright)) > .cdr.char-delete {
+	background-color: color-mix(in srgb, var(--vscode-diffEditor-removedTextBackground) 40%, transparent);
+}
+
+.monaco-diff-editor.vsade-branch-changes-dim .margin-view-overlays > div:not(:has(> .cmdr.vsade-branch-changes-bright)) > .cmdr.gutter-insert {
+	background-color: color-mix(in srgb, var(--vscode-diffEditorGutter-insertedLineBackground, var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground))) 40%, transparent);
+}
+
+.monaco-diff-editor.vsade-branch-changes-dim .margin-view-overlays > div:not(:has(> .cmdr.vsade-branch-changes-bright)) > .cmdr.gutter-delete {
+	background-color: color-mix(in srgb, var(--vscode-diffEditorGutter-removedLineBackground, var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground))) 40%, transparent);
+}

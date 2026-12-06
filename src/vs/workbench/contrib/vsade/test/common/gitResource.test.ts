@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { parseGitResource } from '../../common/gitResource.js';
+import { parseGitResource, toGitResource } from '../../common/gitResource.js';
 
 suite('Git resource', () => {
 
@@ -42,6 +42,25 @@ suite('Git resource', () => {
 			file: undefined,
 			malformedQuery: undefined,
 			noPath: undefined,
+		});
+	});
+
+	test('round-trips the context of the Branch Changes view', () => {
+		const resource = toGitResource(file, 'a'.repeat(40), { kind: 'commit', root: '/repo', oldest: 'b'.repeat(40) });
+		assert.deepStrictEqual({
+			uri: { scheme: resource.scheme, path: resource.path },
+			commit: parse(resource),
+			base: parse(toGitResource(file, 'c'.repeat(40), { kind: 'base', root: '/repo' })),
+			noContext: parse(toGitResource(file, 'HEAD')),
+			unknownKind: parse(gitUri(JSON.stringify({ path: file.fsPath, ref: 'HEAD', vsade: { kind: 'other', root: '/repo' } }))),
+			noRoot: parse(gitUri(JSON.stringify({ path: file.fsPath, ref: 'HEAD', vsade: { kind: 'commit' } }))),
+		}, {
+			uri: { scheme: 'git', path: file.path },
+			commit: { file: file.toString(), ref: 'a'.repeat(40), context: { kind: 'commit', root: '/repo', oldest: 'b'.repeat(40) } },
+			base: { file: file.toString(), ref: 'c'.repeat(40), context: { kind: 'base', root: '/repo' } },
+			noContext: { file: file.toString(), ref: 'HEAD' },
+			unknownKind: { file: file.toString(), ref: 'HEAD' },
+			noRoot: { file: file.toString(), ref: 'HEAD' },
 		});
 	});
 });

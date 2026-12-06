@@ -1,0 +1,70 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* The rows look like the resources of the Source Control view (scm.css). */
+
+.branch-changes-view {
+	height: 100%;
+	position: relative;
+}
+
+.branch-changes-view .branch-changes-tree {
+	height: 100%;
+}
+
+.branch-changes-view .branch-changes-message {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	padding: 8px 12px;
+	color: var(--vscode-descriptionForeground);
+	pointer-events: none;
+}
+
+.branch-changes-view .branch-changes-message.hidden {
+	display: none;
+}
+
+.branch-changes-view .monaco-tl-contents > div {
+	padding-right: 12px;
+	overflow: hidden;
+}
+
+.branch-changes-view .monaco-list-row {
+	line-height: 22px;
+}
+
+.branch-changes-view .monaco-list-row .monaco-icon-label-container {
+	height: 22px;
+}
+
+.branch-changes-view .monaco-list-row .resource {
+	display: flex;
+	height: 100%;
+}
+
+.branch-changes-view .monaco-list-row .resource > .name {
+	flex: 1;
+	overflow: hidden;
+}
+
+/* The status letter shares the file badge box and right margin of the Source Control view. */
+.branch-changes-view .monaco-list-row .resource > .name > .monaco-icon-label::after {
+	margin-right: 3px;
+}
+
+.branch-changes-view .monaco-list-row .resource > .name > .monaco-icon-label.monaco-decoration-text-badge::after {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	flex-shrink: 0;
+	min-width: var(--vscode-spacing-size160);
+	height: var(--vscode-spacing-size160);
+	margin-block: auto;
+	font-size: var(--vscode-fontSize-label2);
+	font-weight: var(--vscode-fontWeight-semiBold);
+}

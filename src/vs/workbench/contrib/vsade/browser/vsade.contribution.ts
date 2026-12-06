@@ -6,6 +6,7 @@
 // vsade fork features: one import per feature
 
 import './agentDock/agentDock.contribution.js';
+import './branchChanges/branchChanges.contribution.js';
 import './diffEditor/diffEditor.contribution.js';
 import './diffWordHighlight/diffWordHighlight.contribution.js';
 import './editorHistory/editorHistory.contribution.js';
