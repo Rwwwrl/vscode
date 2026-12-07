@@ -22,6 +22,8 @@ import { ModesRegistry } from '../../../../editor/common/languages/modesRegistry
 import { Codicon } from '../../../../base/common/codicons.js';
 import { registerIcon } from '../../../../platform/theme/common/iconRegistry.js';
 import { ContextKeys, SCMViewPane } from './scmViewPane.js';
+// FORK: File filter: the Source Control view with the filter input on top
+import { VsadeSCMViewPane } from '../../vsade/browser/fileFilter/vsadeScmViewPane.js';
 import { RepositoryPicker } from './scmViewService.js';
 import { SCMRepositoriesViewPane } from './scmRepositoriesViewPane.js';
 import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
@@ -108,7 +110,8 @@ viewsRegistry.registerViews([{
 	containerTitle,
 	name: localize2('scmChanges', 'Changes'),
 	singleViewPaneContainerTitle: containerTitle,
-	ctorDescriptor: new SyncDescriptor(SCMViewPane),
+	// FORK: File filter: the view class is named here, with no registry to give the Source Control view the filter input on top
+	ctorDescriptor: new SyncDescriptor(VsadeSCMViewPane),
 	canToggleVisibility: true,
 	canMoveView: true,
 	weight: 40,

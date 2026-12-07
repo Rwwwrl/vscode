@@ -182,7 +182,8 @@ export class ExplorerView extends ViewPane implements IExplorerView {
 
 	protected tree!: WorkbenchCompressibleAsyncDataTree<ExplorerItem | ExplorerItem[], ExplorerItem, FuzzyScore>;
 	private filter!: FilesFilter;
-	private findProvider!: ExplorerFindProvider;
+	// FORK: File filter: the Explorer view with the filter input on top runs the filter session of this find provider
+	protected findProvider!: ExplorerFindProvider;
 
 	private resourceContext: ResourceContextKey;
 	private folderContext: IContextKey<boolean>;

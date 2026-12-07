@@ -1,0 +1,44 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/* The file filter input on top of the Explorer, Source Control and Branch Changes views: a control-tier input with a leading search icon. */
+
+.vsade-file-filter {
+	position: relative;
+	box-sizing: border-box;
+	height: 32px;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size120) var(--vscode-spacing-size40) var(--vscode-spacing-size120);
+	flex-shrink: 0;
+}
+
+.vsade-file-filter.hidden {
+	display: none;
+}
+
+.vsade-file-filter > .vsade-file-filter-icon {
+	position: absolute;
+	top: 50%;
+	left: calc(var(--vscode-spacing-size120) + var(--vscode-spacing-size40));
+	transform: translateY(-50%);
+	z-index: 1;
+	pointer-events: none;
+	font-size: var(--vscode-codiconFontSize-compact);
+	color: var(--vscode-descriptionForeground);
+}
+
+.vsade-file-filter > .monaco-inputbox {
+	height: 24px;
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.vsade-file-filter > .monaco-inputbox .input {
+	font-size: var(--vscode-fontSize-label1);
+	padding-left: var(--vscode-spacing-size200);
+	padding-right: var(--vscode-spacing-size400);
+}
+
+.vsade-file-filter > .monaco-inputbox .monaco-action-bar {
+	top: 2px;
+}

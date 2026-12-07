@@ -80,6 +80,8 @@ import { SCMStructuralDiffRenderer, openSCMStructuralDiff } from './scmStructura
 import { onUnexpectedError } from '../../../../base/common/errors.js';
 // FORK: Agent Dock: folders of the tree drag like those of the Explorer, so they can drop into an agent tab
 import { wrapVsadeScmDragAndDrop } from '../../vsade/browser/scmRepositories/scmFolderDragAndDrop.js';
+// FORK: File filter: the tree's filter is built inline here, with no seam to hide the files the filter input does not match
+import { wrapVsadeScmTreeFilter } from '../../vsade/browser/fileFilter/scmFileFilter.js';
 
 type TreeElement = ISCMRepository | ISCMInput | ISCMActionButton | ISCMResourceGroup | ISCMResource | IResourceNode<ISCMResource, ISCMResourceGroup> | SCMStructuralDiffElement;
 
@@ -1732,7 +1734,8 @@ export class SCMViewPane extends ViewPane {
 				horizontalScrolling: false,
 				setRowLineHeight: false,
 				transformOptimization: false,
-				filter: new SCMTreeFilter(),
+				// FORK: File filter: the tree and its filter are private, so the filter input above the tree drives a wrapper of the filter
+				filter: wrapVsadeScmTreeFilter(new SCMTreeFilter(), this, () => this.tree, this.instantiationService),
 				// FORK: Agent Dock: the tree's drag and drop is built inline here, with no seam to make its folders draggable
 				dnd: wrapVsadeScmDragAndDrop(new SCMTreeDragAndDrop(this.instantiationService), this.instantiationService),
 				identityProvider: new SCMResourceIdentityProvider(),
