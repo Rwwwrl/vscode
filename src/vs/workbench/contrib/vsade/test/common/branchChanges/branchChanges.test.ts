@@ -7,7 +7,7 @@ import assert from 'assert';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { ISCMHistoryItem } from '../../../../scm/common/history.js';
-import { BranchChangesScope, BranchChangeStatus, describeBranchChangesScope, getBranchChangeDiffResources, getBranchChangeDragResource, getBranchChangeResources, getBranchChangesMultiDiffSource, getBranchCommits, getEmptyTreeId, IBranchChange, parseBranchChangesMultiDiffSource, resolveBranchChangesBase, resolveCommitSelection, toBranchChanges, toRefName } from '../../../common/branchChanges/branchChanges.js';
+import { BranchChangesScope, BranchChangeStatus, describeBranchChangesScope, getBranchChangeDiffResources, getBranchChangeDragResource, getBranchChangeResources, getBranchChangesMultiDiffSource, getBranchCommits, getEmptyTreeId, IBranchChange, parseBranchChangesMultiDiffSource, resolveBranchChangesBase, resolveBranchChangesRepository, resolveCommitSelection, toBranchChanges, toRefName } from '../../../common/branchChanges/branchChanges.js';
 import { parseGitResource } from '../../../common/gitResource.js';
 
 function item(id: string, ...parentIds: string[]): ISCMHistoryItem {
@@ -161,6 +161,26 @@ suite('Branch changes', () => {
 			emptyTrees: ['4b825dc642cb6eb9a060e54bf8d69288fbee4904', '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321'],
 			source: root.toString(),
 			notASource: undefined,
+		});
+	});
+
+	test('resolves the repository to show: the picked one while open, then the active one, then the first', () => {
+		const candidates = [{ id: 'app', root: 'file:///app' }, { id: 'enterprise', root: 'file:///app/enterprise' }, { id: 'cvat', root: 'file:///app/enterprise/cvat' }];
+		const resolve = (picked: string | undefined, activeId: string | undefined, from = candidates) => resolveBranchChangesRepository(from, picked, activeId)?.id;
+		assert.deepStrictEqual({
+			picked: resolve('file:///app/enterprise/cvat', 'enterprise'),
+			pickedNotOpen: resolve('file:///other', 'enterprise'),
+			auto: resolve(undefined, 'enterprise'),
+			autoWithActiveNotCandidate: resolve(undefined, 'svn'),
+			autoWithoutActive: resolve(undefined, undefined),
+			none: resolve('file:///app', 'app', []),
+		}, {
+			picked: 'cvat',
+			pickedNotOpen: 'enterprise',
+			auto: 'enterprise',
+			autoWithActiveNotCandidate: 'app',
+			autoWithoutActive: 'app',
+			none: undefined,
 		});
 	});
 });

@@ -4,20 +4,75 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { Codicon } from '../../../../../base/common/codicons.js';
+import { isEqual } from '../../../../../base/common/resources.js';
+import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
 import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
+import { ILabelService } from '../../../../../platform/label/common/label.js';
 import { IQuickInputService, IQuickPickItem, IQuickPickSeparator } from '../../../../../platform/quickinput/common/quickInput.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
-import { ViewMode } from '../../../scm/common/scm.js';
+import { ISCMRepository, ViewMode } from '../../../scm/common/scm.js';
 import { BRANCH_CHANGES_CHANGES_VIEW_ID, BRANCH_CHANGES_HISTORY_VIEW_ID, BranchChangesBaseSource, BranchChangesCommandId, BranchChangesContextKeys, toShortCommitId } from '../../common/branchChanges/branchChanges.js';
+import { getVsadeRepositoryName } from '../../common/scmRepositories/scmRepositories.js';
 import { openBranchChanges } from './branchChangesOpen.js';
 import { IBranchChangesService } from './branchChangesService.js';
 
 const category = localize2('branchChanges.category', "Branch Changes");
 const changesView = ContextKeyExpr.equals('view', BRANCH_CHANGES_CHANGES_VIEW_ID);
 const historyView = ContextKeyExpr.equals('view', BRANCH_CHANGES_HISTORY_VIEW_ID);
+
+registerAction2(class extends Action2 {
+	constructor() {
+		const hasRepositories = BranchChangesContextKeys.RepositoryCount.notEqualsTo(0);
+		const hasManyRepositories = ContextKeyExpr.greater(BranchChangesContextKeys.RepositoryCount.key, 1);
+		super({
+			id: BranchChangesCommandId.PickRepository,
+			title: localize2('branchChanges.pickRepository', "Choose Repository..."),
+			category,
+			icon: Codicon.repo,
+			f1: true,
+			precondition: hasRepositories,
+			menu: [
+				{ id: MenuId.ViewTitle, when: ContextKeyExpr.and(changesView, hasManyRepositories), group: 'navigation', order: -1 },
+				{ id: MenuId.ViewTitle, when: ContextKeyExpr.and(historyView, hasManyRepositories), group: 'navigation', order: -1 },
+			],
+		});
+	}
+
+	async run(accessor: ServicesAccessor): Promise<void> {
+		const branchChangesService = accessor.get(IBranchChangesService);
+		const quickInputService = accessor.get(IQuickInputService);
+		const labelService = accessor.get(ILabelService);
+
+		type RepositoryPick = IQuickPickItem & { readonly repository: ISCMRepository | undefined };
+		const auto: RepositoryPick = {
+			repository: undefined,
+			label: localize('branchChanges.pickRepository.auto', "Auto"),
+			description: localize('branchChanges.pickRepository.autoDescription', "Show the active repository of Source Control"),
+		};
+		const repositories = branchChangesService.repositories.get().map((repository): RepositoryPick => ({
+			repository,
+			label: getVsadeRepositoryName(repository),
+			description: labelService.getUriLabel(repository.provider.rootUri!),
+			iconClass: ThemeIcon.asClassName(Codicon.repo),
+		}));
+		// The picked repository while it is shown; Auto when nothing is picked or the picked one is not open
+		const picked = branchChangesService.pickedRepositoryRoot.get();
+		const shown = branchChangesService.activeModel.get()?.root;
+		const activePick = (picked && isEqual(picked, shown) ? repositories.find(pick => isEqual(pick.repository?.provider.rootUri, shown)) : undefined) ?? auto;
+
+		const pick = await quickInputService.pick<RepositoryPick>([auto, { type: 'separator' }, ...repositories], {
+			placeHolder: localize('branchChanges.pickRepository.placeholder', "Select the repository to show the branch changes of"),
+			matchOnDescription: true,
+			activeItem: activePick,
+		});
+		if (pick) {
+			branchChangesService.setPickedRepository(pick.repository);
+		}
+	}
+});
 
 registerAction2(class extends Action2 {
 	constructor() {

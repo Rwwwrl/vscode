@@ -13,7 +13,7 @@ A side bar view container, **Branch Changes** (activity bar icon right after Sou
 
 **Search Branch Changes in Multibuffer** (`vsade.multibuffer.searchBranchChanges`, the owner's `space g t`) text-searches only the files of the whole branch in a multibuffer, through `BranchChangesModel.readAllChanges()`; see the Search Scope of [multibuffer.md](multibuffer.md).
 
-The view follows the active repository of Source Control (`ISCMViewService.activeRepository`, already filtered by the fork's repository order), or the first git repository.
+**Repository picker** (Choose Repository, `vsade.branchChanges.pickRepository`): with two or more git repositories (a superproject with submodules), both pane titles start with the name of the shown repository, like the Graph view's picker (and with its styles). Its quick pick lists **Auto** and then the git repositories of Source Control, in the order and under the names of `vsade.scm.repositories.order`. A picked repository stays shown, whatever is active in Source Control, and is remembered per workspace; Auto (the default) follows the active repository of Source Control (`ISCMViewService.activeRepository`), or the first git repository. A picked repository that is not open (submodules still being discovered, or left out of the order list) leaves the view on Auto until it opens. Everything that reads the active model follows the pick: both panes, the actions, Open All Changes and Search Branch Changes in Multibuffer.
 
 ## Commands
 
@@ -25,6 +25,7 @@ The view follows the active repository of Source Control (`ISCMViewService.activ
 | `vsade.branchChanges.openAllChanges` | Open All Changes | Changes title |
 | `vsade.branchChanges.clearCommitSelection` | Show All Branch Changes | History title, while commits are selected |
 | `vsade.branchChanges.focusChanges` | Focus Branch Changes | palette |
+| `vsade.branchChanges.pickRepository` | Branch Changes: Choose Repository... | both pane titles (repository name button, two or more repositories), palette |
 
 ## Settings, Context Keys, Storage
 
@@ -35,10 +36,13 @@ The view follows the active repository of Source Control (`ISCMViewService.activ
 | `vsade.branchChanges.viewMode` | context key + workspace storage | `list` or `tree`; the default comes from `scm.defaultViewMode`. |
 | `vsade.branchChanges.hasCommitSelection` | context key | Commits are selected in History. |
 | `vsade.branchChanges.state` | context key | `none`, `loading`, `noHistory`, `noBase`, `ready` (welcome content). |
+| `vsade.branchChanges.repositoryCount` | context key | Git repositories the view can show; the picker shows above 1. |
+| `vsade.branchChanges.repository` | workspace storage | Root URI of the picked repository; absent for Auto. |
 | `vsade.branchChanges.baseOverrides` | workspace storage | `{ [repository root]: { [branch ref id]: base } }` from Choose Base. |
 
 ## How It Works
 
+- **Shown repository** (`branchChangesService.ts`): `repositories` are the git repositories of `ISCMViewService.repositories` (filtered and ordered by the fork's view service); `activeModel` is the model of `resolveBranchChangesRepository` (`common/branchChanges/branchChanges.ts`: picked root, then the active repository, then the first). The picker button is `BranchChangesRepositoryActionViewItem` (`branchChangesRepositoryPicker.ts`), returned by `createActionViewItem` of both panes; it carries upstream's `scm-graph-repository-picker` class for its styles and names the repository with `getVsadeRepositoryName`.
 - **Model** (`browser/branchChanges/branchChangesModel.ts`, one per git repository, owned by `IBranchChangesService` in `branchChangesService.ts`): observables `head`, `base`, `mergeBase`, `commits`, `selection`, `scope`, `changes`, `changesScope`, `state`, `isLoading`. It reads git only while `acquire()`d (visible panes, an open multi-diff editor) and catches up on the next acquire.
   - Branch: `historyProvider.resolveHistoryItemRefsCommonAncestor([headRev, base])` (git merge-base), then `provideHistoryItems({ historyItemRefs: [headRev], limit: { id: mergeBase } })` filtered by `getBranchCommits` (drops the merge base and what it merged, reusing `computeVsadeBranchHistoryItemIds` of the Graph dimming). Reloaded when the head, base or their revisions change.
   - Changes: through the workbench git service (`IGitService`, `browser/branchChanges/branchChangesGit.ts`, the only user): whole branch = `diffBetweenWithStats2(mergeBase)` (`git diff <mergeBase>`, renames) plus untracked and conflicted files from the repository state; commits = `diffBetweenWithStats(original, newest)` (three-dot, cached). Whole-branch changes reload 300 ms after `provider.onDidChangeResources`. `openRepository` of that service replaces the instance other callers hold, so an open repository is looked up first and no instance is kept.
@@ -50,7 +54,7 @@ The view follows the active repository of Source Control (`ISCMViewService.activ
 
 ## Files
 
-`src/vs/workbench/contrib/vsade/common/gitResource.ts`, `src/vs/workbench/contrib/vsade/common/branchChanges/` (`branchChanges.ts`, `branchChangesDiffDim.ts`), `src/vs/workbench/contrib/vsade/browser/branchChanges/` (`branchChanges.contribution.ts`, `branchChangesActions.ts`, `branchChangesService.ts`, `branchChangesModel.ts`, `branchChangesGit.ts`, `branchChangesOpen.ts`, `branchChangesChangesView.ts`, `branchChangesHistoryView.ts`, `branchChangesDecorations.ts`, `branchChangesMultiDiff.ts`, `branchChangesDiffDim.ts`, `media/*.css`).
+`src/vs/workbench/contrib/vsade/common/gitResource.ts`, `src/vs/workbench/contrib/vsade/common/branchChanges/` (`branchChanges.ts`, `branchChangesDiffDim.ts`), `src/vs/workbench/contrib/vsade/browser/branchChanges/` (`branchChanges.contribution.ts`, `branchChangesActions.ts`, `branchChangesService.ts`, `branchChangesRepositoryPicker.ts`, `branchChangesModel.ts`, `branchChangesGit.ts`, `branchChangesOpen.ts`, `branchChangesChangesView.ts`, `branchChangesHistoryView.ts`, `branchChangesDecorations.ts`, `branchChangesMultiDiff.ts`, `branchChangesDiffDim.ts`, `media/*.css`).
 
 ## Upstream Patch Points
 

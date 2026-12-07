@@ -13,7 +13,8 @@ import { createDecorator, IInstantiationService } from '../../../../../platform/
 import { observableConfigValue, bindContextKey } from '../../../../../platform/observable/common/platformObservableUtils.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { ISCMRepository, ISCMService, ISCMViewService, ViewMode } from '../../../scm/common/scm.js';
-import { BranchChangesContextKeys, BranchChangesSettingId, BranchChangesStorageKey } from '../../common/branchChanges/branchChanges.js';
+import { BranchChangesContextKeys, BranchChangesSettingId, BranchChangesStorageKey, resolveBranchChangesRepository } from '../../common/branchChanges/branchChanges.js';
+import { isVsadeSCMViewService } from '../../common/scmRepositories/scmRepositories.js';
 import { BranchChangesGit } from './branchChangesGit.js';
 import { BranchChangesModel } from './branchChangesModel.js';
 
@@ -23,8 +24,21 @@ export const IBranchChangesService = createDecorator<IBranchChangesService>('vsa
 export interface IBranchChangesService {
 	readonly _serviceBrand: undefined;
 
-	/** The model of the active git repository of Source Control, or of the first one. */
+	/**
+	 * The model of the git repository the view shows: the picked one, or, when none is picked (or it is not
+	 * open), the active git repository of Source Control, or the first one.
+	 */
 	readonly activeModel: IObservable<BranchChangesModel | undefined>;
+
+	/** The name of the repository of {@link activeModel}, as Source Control shows it. */
+	readonly activeRepositoryName: IObservable<string | undefined>;
+
+	/** The git repositories the view can show, in the order of Source Control (`vsade.scm.repositories.order`). */
+	readonly repositories: IObservable<readonly ISCMRepository[]>;
+
+	/** The root of the picked repository, remembered per workspace; undefined to follow Source Control. */
+	readonly pickedRepositoryRoot: IObservable<URI | undefined>;
+	setPickedRepository(repository: ISCMRepository | undefined): void;
 
 	/** The model of the git repository at `root`, waiting for the repository to open. */
 	waitForModel(root: URI): Promise<BranchChangesModel>;
@@ -47,6 +61,11 @@ export class BranchChangesService extends Disposable implements IBranchChangesSe
 	declare readonly _serviceBrand: undefined;
 
 	readonly activeModel: IObservable<BranchChangesModel | undefined>;
+	readonly activeRepositoryName: IObservable<string | undefined>;
+	readonly repositories: IObservable<readonly ISCMRepository[]>;
+
+	private readonly _pickedRepositoryRoot: ISettableObservable<URI | undefined>;
+	readonly pickedRepositoryRoot: IObservable<URI | undefined>;
 
 	private readonly _viewMode: ISettableObservable<ViewMode>;
 	readonly viewMode: IObservable<ViewMode>;
@@ -55,7 +74,6 @@ export class BranchChangesService extends Disposable implements IBranchChangesSe
 	private readonly _baseSetting: IObservable<string>;
 	private readonly _git: BranchChangesGit;
 	private readonly _models = this._register(new DisposableMap<string, BranchChangesModel>());
-	private readonly _repositories: IObservable<readonly ISCMRepository[]>;
 
 	constructor(
 		@ISCMService private readonly scmService: ISCMService,
@@ -77,32 +95,56 @@ export class BranchChangesService extends Disposable implements IBranchChangesSe
 		this.viewMode = this._viewMode;
 		this._register(bindContextKey(BranchChangesContextKeys.ViewMode, contextKeyService, reader => this._viewMode.read(reader)));
 
-		this._repositories = observableFromEvent(this, scmViewService.onDidChangeVisibleRepositories, () => scmViewService.visibleRepositories.filter(isGitRepository));
+		// Already filtered and ordered by `vsade.scm.repositories.order`
+		this.repositories = observableFromEvent(this, scmViewService.onDidChangeRepositories, () => scmViewService.repositories.filter(isGitRepository));
+
+		const storedRoot = storageService.get(BranchChangesStorageKey.Repository, StorageScope.WORKSPACE);
+		this._pickedRepositoryRoot = observableValue<URI | undefined>(this, storedRoot ? URI.parse(storedRoot) : undefined);
+		this.pickedRepositoryRoot = this._pickedRepositoryRoot;
 
 		this._register(scmService.onDidRemoveRepository(repository => this._models.deleteAndDispose(repository.id)));
 
 		const activeRepository = derived(this, reader => {
-			// The active repository is a wrapper of the repository of the SCM service
+			const candidates = this.repositories.read(reader).map(repository => ({ id: repository.id, root: repository.provider.rootUri!.toString(), repository }));
+			// A picked repository that is not open (yet) leaves the view on the active repository until it opens
+			const picked = this._pickedRepositoryRoot.read(reader)?.toString();
 			const active = scmViewService.activeRepository.read(reader)?.repository;
-			const repository = active && scmService.getRepository(active.id);
-			if (repository && isGitRepository(repository)) {
-				return repository;
-			}
-			return this._repositories.read(reader)[0];
+			const candidate = resolveBranchChangesRepository(candidates, picked, active?.id);
+			// The repositories of the SCM view service wrap those of the SCM service
+			const repository = candidate && scmService.getRepository(candidate.id);
+			return repository && isGitRepository(repository) ? repository : undefined;
 		});
 		this.activeModel = derived(this, reader => {
 			const repository = activeRepository.read(reader);
 			return repository ? this.getModel(repository) : undefined;
 		});
+		this.activeRepositoryName = derived(this, reader => {
+			const repository = activeRepository.read(reader);
+			if (!repository) {
+				return undefined;
+			}
+			return isVsadeSCMViewService(scmViewService) ? scmViewService.getVsadeRepositoryName(repository, reader) : repository.provider.name;
+		});
 
 		this._register(bindContextKey(BranchChangesContextKeys.HasCommitSelection, contextKeyService, reader => !!this.activeModel.read(reader)?.selection.read(reader)));
 		this._register(bindContextKey(BranchChangesContextKeys.State, contextKeyService, reader => this.activeModel.read(reader)?.state.read(reader) ?? 'none'));
+		this._register(bindContextKey(BranchChangesContextKeys.RepositoryCount, contextKeyService, reader => this.repositories.read(reader).length));
 	}
 
 	async waitForModel(root: URI): Promise<BranchChangesModel> {
 		const repositories = observableFromEvent(this, this.scmService.onDidAddRepository, () => [...this.scmService.repositories]);
 		const repository = await waitForState(repositories.map(all => all.find(repository => isGitRepository(repository) && isEqual(repository.provider.rootUri, root))));
 		return this.getModel(repository);
+	}
+
+	setPickedRepository(repository: ISCMRepository | undefined): void {
+		const root = repository?.provider.rootUri;
+		if (root) {
+			this.storageService.store(BranchChangesStorageKey.Repository, root.toString(), StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		} else {
+			this.storageService.remove(BranchChangesStorageKey.Repository, StorageScope.WORKSPACE);
+		}
+		this._pickedRepositoryRoot.set(root, undefined);
 	}
 
 	setViewMode(mode: ViewMode): void {

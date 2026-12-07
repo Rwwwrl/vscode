@@ -5,6 +5,8 @@
 
 import './media/branchChangesChanges.css';
 import { IDragAndDropData } from '../../../../../base/browser/dnd.js';
+import { IActionViewItem } from '../../../../../base/browser/ui/actionbar/actionbar.js';
+import { IDropdownMenuActionViewItemOptions } from '../../../../../base/browser/ui/dropdown/dropdownActionViewItem.js';
 import { $, append } from '../../../../../base/browser/dom.js';
 import { IIdentityProvider, IListVirtualDelegate } from '../../../../../base/browser/ui/list/list.js';
 import { IListAccessibilityProvider } from '../../../../../base/browser/ui/list/listWidget.js';
@@ -12,7 +14,7 @@ import { ElementsDragAndDropData, ListViewTargetSector } from '../../../../../ba
 import { ICompressedTreeElement, ICompressedTreeNode } from '../../../../../base/browser/ui/tree/compressedObjectTreeModel.js';
 import { ICompressibleKeyboardNavigationLabelProvider, ICompressibleTreeRenderer } from '../../../../../base/browser/ui/tree/objectTree.js';
 import { ITreeContextMenuEvent, ITreeDragAndDrop, ITreeDragOverReaction, ITreeNode, ObjectTreeElementCollapseState } from '../../../../../base/browser/ui/tree/tree.js';
-import { toAction } from '../../../../../base/common/actions.js';
+import { IAction, toAction } from '../../../../../base/common/actions.js';
 import { compareFileNames } from '../../../../../base/common/comparers.js';
 import { Iterable } from '../../../../../base/common/iterator.js';
 import { DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
@@ -46,10 +48,11 @@ import { IEditorService } from '../../../../services/editor/common/editorService
 import { ViewMode } from '../../../scm/common/scm.js';
 import { getFileFilterExpandedFolders, getFileFilterPath, IFileFilterQuery, matchesFileFilter } from '../../common/fileFilter/fileFilter.js';
 import { FileFilterWidget } from '../fileFilter/fileFilterWidget.js';
-import { BRANCH_CHANGES_CHANGES_VIEW_ID, BranchChangesScope, describeBranchChangesScope, getBranchChangeDragResource, hasModifiedSide, IBranchChange } from '../../common/branchChanges/branchChanges.js';
+import { BRANCH_CHANGES_CHANGES_VIEW_ID, BranchChangesCommandId, BranchChangesScope, describeBranchChangesScope, getBranchChangeDragResource, hasModifiedSide, IBranchChange } from '../../common/branchChanges/branchChanges.js';
 import { toBranchChangeLabelResource } from './branchChangesDecorations.js';
 import { BranchChangesModel, BranchChangesState } from './branchChangesModel.js';
 import { openBranchChange } from './branchChangesOpen.js';
+import { BranchChangesRepositoryActionViewItem } from './branchChangesRepositoryPicker.js';
 import { IBranchChangesService } from './branchChangesService.js';
 
 /** A changed file, or a folder of the changed files in the tree view. */
@@ -340,6 +343,13 @@ export class BranchChangesChangesViewPane extends ViewPane {
 
 	override shouldShowWelcome(): boolean {
 		return this.showWelcome;
+	}
+
+	override createActionViewItem(action: IAction, options?: IDropdownMenuActionViewItemOptions): IActionViewItem | undefined {
+		if (action.id === BranchChangesCommandId.PickRepository) {
+			return this.instantiationService.createInstance(BranchChangesRepositoryActionViewItem, action, options);
+		}
+		return super.createActionViewItem(action, options);
 	}
 
 	protected override renderBody(container: HTMLElement): void {
