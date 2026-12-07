@@ -24,6 +24,7 @@ export const enum BranchChangesCommandId {
 	SetViewModeTree = 'vsade.branchChanges.setViewModeTree',
 	OpenAllChanges = 'vsade.branchChanges.openAllChanges',
 	ClearCommitSelection = 'vsade.branchChanges.clearCommitSelection',
+	PickRepository = 'vsade.branchChanges.pickRepository',
 }
 
 export const enum BranchChangesSettingId {
@@ -38,6 +39,8 @@ export const enum BranchChangesStorageKey {
 	BaseOverrides = 'vsade.branchChanges.baseOverrides',
 	/** {@link ViewMode} of the Changes view, workspace scope. */
 	ViewMode = 'vsade.branchChanges.viewMode',
+	/** Root URI of the repository picked for the view, workspace scope; absent to follow Source Control. */
+	Repository = 'vsade.branchChanges.repository',
 }
 
 export const BranchChangesContextKeys = {
@@ -45,7 +48,27 @@ export const BranchChangesContextKeys = {
 	HasCommitSelection: new RawContextKey<boolean>('vsade.branchChanges.hasCommitSelection', false),
 	/** The {@link BranchChangesState} of the model of the active repository; `none` without a git repository. */
 	State: new RawContextKey<string>('vsade.branchChanges.state', 'none'),
+	/** How many git repositories the view can show. */
+	RepositoryCount: new RawContextKey<number>('vsade.branchChanges.repositoryCount', 0),
 };
+
+/** A git repository the view can show. */
+export interface IBranchChangesRepositoryCandidate {
+	readonly id: string;
+	/** The root URI of the repository, as a string. */
+	readonly root: string;
+}
+
+/**
+ * The repository the view shows, out of `candidates` (in the order of Source Control): the picked one
+ * (`picked` is its root) while it is open; otherwise, as when nothing is picked, the active repository
+ * of Source Control, then the first candidate.
+ */
+export function resolveBranchChangesRepository<T extends IBranchChangesRepositoryCandidate>(candidates: readonly T[], picked: string | undefined, activeId: string | undefined): T | undefined {
+	return (picked !== undefined ? candidates.find(candidate => candidate.root === picked) : undefined)
+		?? (activeId !== undefined ? candidates.find(candidate => candidate.id === activeId) : undefined)
+		?? candidates[0];
+}
 
 /** How a file differs between the two sides of the shown changes. */
 export const enum BranchChangeStatus {

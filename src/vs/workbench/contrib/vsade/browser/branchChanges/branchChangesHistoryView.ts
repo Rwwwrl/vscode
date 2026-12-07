@@ -6,6 +6,8 @@
 import './media/branchChangesHistory.css';
 import { $, addDisposableListener, append, EventType } from '../../../../../base/browser/dom.js';
 import { IMouseEvent } from '../../../../../base/browser/mouseEvent.js';
+import { IActionViewItem } from '../../../../../base/browser/ui/actionbar/actionbar.js';
+import { IDropdownMenuActionViewItemOptions } from '../../../../../base/browser/ui/dropdown/dropdownActionViewItem.js';
 import { StandardKeyboardEvent } from '../../../../../base/browser/keyboardEvent.js';
 import { HoverStyle } from '../../../../../base/browser/ui/hover/hover.js';
 import { HoverPosition } from '../../../../../base/browser/ui/hover/hoverWidget.js';
@@ -40,10 +42,11 @@ import { IViewDescriptorService } from '../../../../common/views.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
 import { toHistoryItemHoverContent } from '../../../scm/browser/scmHistory.js';
 import { ISCMHistoryItem } from '../../../scm/common/history.js';
-import { BRANCH_CHANGES_HISTORY_VIEW_ID, resolveCommitSelection, toShortCommitId } from '../../common/branchChanges/branchChanges.js';
+import { BRANCH_CHANGES_HISTORY_VIEW_ID, BranchChangesCommandId, resolveCommitSelection, toShortCommitId } from '../../common/branchChanges/branchChanges.js';
 import { AGENT_DOCK_COMMITS_DATA_TRANSFER, formatAgentDockCommits, IAgentDockCommits, serializeAgentDockCommits } from '../../common/agentDock/agentDockDrop.js';
 import { BranchChangesState } from './branchChangesModel.js';
 import { openBranchChanges } from './branchChangesOpen.js';
+import { BranchChangesRepositoryActionViewItem } from './branchChangesRepositoryPicker.js';
 import { IBranchChangesService } from './branchChangesService.js';
 
 /** The height of a row: the subject and a line of details. */
@@ -240,6 +243,13 @@ export class BranchChangesHistoryViewPane extends ViewPane {
 		@IClipboardService private readonly clipboardService: IClipboardService,
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
+	}
+
+	override createActionViewItem(action: IAction, options?: IDropdownMenuActionViewItemOptions): IActionViewItem | undefined {
+		if (action.id === BranchChangesCommandId.PickRepository) {
+			return this.instantiationService.createInstance(BranchChangesRepositoryActionViewItem, action, options);
+		}
+		return super.createActionViewItem(action, options);
 	}
 
 	protected override renderBody(container: HTMLElement): void {
