@@ -42,12 +42,18 @@ import { IViewDescriptorService } from '../../../../common/views.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
 import { toHistoryItemHoverContent } from '../../../scm/browser/scmHistory.js';
 import { ISCMHistoryItem } from '../../../scm/common/history.js';
-import { BRANCH_CHANGES_HISTORY_VIEW_ID, BranchChangesCommandId, resolveCommitSelection, toShortCommitId } from '../../common/branchChanges/branchChanges.js';
+import { BRANCH_CHANGES_HISTORY_VIEW_ID, BranchChangesCommandId, mergeBranchCommits, resolveCommitSelection, toShortCommitId } from '../../common/branchChanges/branchChanges.js';
 import { AGENT_DOCK_COMMITS_DATA_TRANSFER, formatAgentDockCommits, IAgentDockCommits, serializeAgentDockCommits } from '../../common/agentDock/agentDockDrop.js';
-import { BranchChangesState } from './branchChangesModel.js';
+import { BranchChangesModel, BranchChangesState } from './branchChangesModel.js';
 import { openBranchChanges } from './branchChangesOpen.js';
 import { BranchChangesRepositoryActionViewItem } from './branchChangesRepositoryPicker.js';
 import { IBranchChangesService } from './branchChangesService.js';
+
+/** A commit of the branch of one of the shown repositories. */
+interface IBranchCommitItem {
+	readonly commit: ISCMHistoryItem;
+	readonly model: BranchChangesModel;
+}
 
 /** The height of a row: the subject and a line of details. */
 const ROW_HEIGHT = 44;
@@ -55,7 +61,7 @@ const ROW_HEIGHT = 44;
 /** How long loading goes on before the progress bar shows, so that quick reloads do not flicker. */
 const PROGRESS_DELAY = 100;
 
-class CommitDelegate implements IListVirtualDelegate<ISCMHistoryItem> {
+class CommitDelegate implements IListVirtualDelegate<IBranchCommitItem> {
 
 	getHeight(): number {
 		return ROW_HEIGHT;
@@ -73,12 +79,14 @@ interface ICommitTemplate {
 	readonly elementDisposables: DisposableStore;
 }
 
-class CommitRenderer implements IListRenderer<ISCMHistoryItem, ICommitTemplate> {
+class CommitRenderer implements IListRenderer<IBranchCommitItem, ICommitTemplate> {
 
 	static readonly TEMPLATE_ID = 'vsade.branchChanges.commit';
 	readonly templateId = CommitRenderer.TEMPLATE_ID;
 
 	constructor(
+		/** The name of the repository of a commit to show on its row; undefined when one repository is shown. */
+		private readonly getRepositoryName: (model: BranchChangesModel) => string | undefined,
 		@IHoverService private readonly hoverService: IHoverService,
 		@IMarkdownRendererService private readonly markdownRendererService: IMarkdownRendererService,
 		@IThemeService private readonly themeService: IThemeService,
@@ -94,7 +102,7 @@ class CommitRenderer implements IListRenderer<ISCMHistoryItem, ICommitTemplate> 
 		};
 	}
 
-	renderElement(commit: ISCMHistoryItem, _index: number, template: ICommitTemplate): void {
+	renderElement({ commit, model }: IBranchCommitItem, _index: number, template: ICommitTemplate): void {
 		template.subject.textContent = commit.subject;
 
 		template.details.replaceChildren();
@@ -107,6 +115,10 @@ class CommitRenderer implements IListRenderer<ISCMHistoryItem, ICommitTemplate> 
 			parts.push($('span.time', undefined, fromNow(commit.timestamp, true)));
 		}
 		parts.push($('span.hash', undefined, commit.displayId ?? toShortCommitId(commit.id)));
+		const repositoryName = this.getRepositoryName(model);
+		if (repositoryName) {
+			parts.push($('span.repository', undefined, repositoryName));
+		}
 		parts.forEach((part, index) => {
 			if (index > 0) {
 				append(template.details, $('span.separator', undefined, '·'));
@@ -146,7 +158,7 @@ class CommitRenderer implements IListRenderer<ISCMHistoryItem, ICommitTemplate> 
 		}
 	}
 
-	disposeElement(_commit: ISCMHistoryItem, _index: number, template: ICommitTemplate): void {
+	disposeElement(_commit: IBranchCommitItem, _index: number, template: ICommitTemplate): void {
 		template.elementDisposables.clear();
 	}
 
@@ -155,45 +167,42 @@ class CommitRenderer implements IListRenderer<ISCMHistoryItem, ICommitTemplate> 
 	}
 }
 
-class CommitAccessibilityProvider implements IListAccessibilityProvider<ISCMHistoryItem> {
+class CommitAccessibilityProvider implements IListAccessibilityProvider<IBranchCommitItem> {
 
 	getWidgetAriaLabel(): string {
 		return localize('branchChanges.history.widgetAriaLabel', "Branch Commits");
 	}
 
-	getAriaLabel(commit: ISCMHistoryItem): string {
+	getAriaLabel({ commit }: IBranchCommitItem): string {
 		const details = [commit.author, commit.timestamp !== undefined ? fromNow(commit.timestamp, true) : undefined].filter(detail => !!detail);
 		return details.length ? localize('branchChanges.history.commitAriaLabel', "{0}, {1}", commit.subject, details.join(', ')) : commit.subject;
 	}
 }
 
-class CommitKeyboardNavigationLabelProvider implements IKeyboardNavigationLabelProvider<ISCMHistoryItem> {
+class CommitKeyboardNavigationLabelProvider implements IKeyboardNavigationLabelProvider<IBranchCommitItem> {
 
-	getKeyboardNavigationLabel(commit: ISCMHistoryItem): string {
+	getKeyboardNavigationLabel({ commit }: IBranchCommitItem): string {
 		return commit.subject;
 	}
 }
 
-/** The History view of Branch Changes: the commits of the current branch, whose selection narrows the Changes view. */
 /**
  * Drags the dragged commits (the selected ones when a selected commit is dragged) as the range of commits that spans
  * them, which the Agent Dock inserts as `commit: a1b2c3d4` or `commits: 0f1e2d3c^..a1b2c3d4`; elsewhere it drops as that text.
  */
-class CommitDragAndDrop implements IListDragAndDrop<ISCMHistoryItem> {
+class CommitDragAndDrop implements IListDragAndDrop<IBranchCommitItem> {
 
-	constructor(private readonly getCommits: () => readonly ISCMHistoryItem[]) { }
-
-	getDragURI(commit: ISCMHistoryItem): string | null {
-		return commit.id;
+	getDragURI({ commit, model }: IBranchCommitItem): string | null {
+		return `${model.root.toString()}:${commit.id}`;
 	}
 
-	getDragLabel(commits: ISCMHistoryItem[]): string | undefined {
+	getDragLabel(commits: IBranchCommitItem[]): string | undefined {
 		const range = this.getRange(commits);
 		return range ? formatAgentDockCommits(range) : undefined;
 	}
 
 	onDragStart(data: IDragAndDropData, originalEvent: DragEvent): void {
-		const range = this.getRange(data.getData() as ISCMHistoryItem[]);
+		const range = this.getRange(data.getData() as IBranchCommitItem[]);
 		if (!range || !originalEvent.dataTransfer) {
 			return;
 		}
@@ -209,23 +218,32 @@ class CommitDragAndDrop implements IListDragAndDrop<ISCMHistoryItem> {
 
 	dispose(): void { }
 
-	private getRange(commits: readonly ISCMHistoryItem[]): IAgentDockCommits | undefined {
-		const selection = resolveCommitSelection(this.getCommits(), commits.map(commit => commit.id));
+	/** The range of the commits of the repository of the first dragged commit. */
+	private getRange(commits: readonly IBranchCommitItem[]): IAgentDockCommits | undefined {
+		const model = commits[0]?.model;
+		if (!model) {
+			return undefined;
+		}
+		const selection = resolveCommitSelection(model.commits.get(), commits.filter(item => item.model === model).map(item => item.commit.id));
 		return selection && { newest: selection.newest, ...(selection.oldest !== selection.newest ? { oldest: selection.oldest } : {}) };
 	}
 }
 
+/** The History view of Branch Changes: the commits of the current branches, whose selection narrows the Changes view. */
 export class BranchChangesHistoryViewPane extends ViewPane {
 
 	static readonly ID = BRANCH_CHANGES_HISTORY_VIEW_ID;
 
-	private list!: WorkbenchList<ISCMHistoryItem>;
+	private list!: WorkbenchList<IBranchCommitItem>;
 	private messageElement!: HTMLElement;
 	private allChangesElement!: HTMLElement;
 	private allChangesDetails!: HTMLElement;
 	private bodySize: { readonly height: number; readonly width: number } | undefined;
-	private shownCommits: readonly ISCMHistoryItem[] = [];
+	/** The commits of the list, and the commits of the models they were made of. */
+	private shownCommits: readonly IBranchCommitItem[] = [];
+	private shownCommitLists: readonly (readonly ISCMHistoryItem[])[] = [];
 	private isSyncingSelection = false;
+	private shownRepositories = false;
 
 	constructor(
 		private readonly options: IViewletViewOptions,
@@ -280,21 +298,22 @@ export class BranchChangesHistoryViewPane extends ViewPane {
 		this.messageElement = append(container, $('.vsade-branch-changes-history-message.hidden'));
 		this.messageElement.textContent = localize('branchChanges.history.empty', "No commits on this branch yet.");
 
+		const getRepositoryName = (model: BranchChangesModel) => this.branchChangesService.showsRepositories.get() ? this.branchChangesService.getRepositoryName(model, undefined) : undefined;
 		this.list = this._register(this.instantiationService.createInstance(
-			WorkbenchList<ISCMHistoryItem>,
+			WorkbenchList<IBranchCommitItem>,
 			'BranchChangesHistory',
 			listContainer,
 			new CommitDelegate(),
-			[this.instantiationService.createInstance(CommitRenderer)],
+			[this.instantiationService.createInstance(CommitRenderer, getRepositoryName)],
 			{
 				multipleSelectionSupport: true,
 				// Opening is explicit: Enter and double click, never a single click
 				openOnSingleClick: false,
 				horizontalScrolling: false,
-				identityProvider: { getId: (commit: ISCMHistoryItem) => commit.id },
+				identityProvider: { getId: ({ commit, model }: IBranchCommitItem) => `${model.root.toString()}:${commit.id}` },
 				accessibilityProvider: new CommitAccessibilityProvider(),
 				keyboardNavigationLabelProvider: new CommitKeyboardNavigationLabelProvider(),
-				dnd: new CommitDragAndDrop(() => this.branchChangesService.activeModel.get()?.commits.get() ?? []),
+				dnd: new CommitDragAndDrop(),
 				overrideStyles: this.getLocationBasedColors().listOverrideStyles,
 			}
 		));
@@ -322,57 +341,70 @@ export class BranchChangesHistoryViewPane extends ViewPane {
 	private registerModelListeners(): void {
 		const isBodyVisible = observableFromEvent(this, this.onDidChangeBodyVisibility, () => this.isBodyVisible());
 
-		// The model reads git only while the body is visible
+		// The models read git only while the body is visible
 		this._register(autorun(reader => {
-			const model = this.branchChangesService.activeModel.read(reader);
-			if (model && isBodyVisible.read(reader)) {
-				reader.store.add(model.acquire());
+			if (isBodyVisible.read(reader)) {
+				for (const model of this.branchChangesService.shownModels.read(reader)) {
+					reader.store.add(model.acquire());
+				}
 			}
 		}));
 
 		this._register(autorun(reader => {
-			if (this.branchChangesService.activeModel.read(reader)?.isLoading.read(reader)) {
+			if (this.branchChangesService.shownModels.read(reader).some(model => model.isLoading.read(reader))) {
 				const progress = this.getProgressIndicator().show(true, PROGRESS_DELAY);
 				reader.store.add(toDisposable(() => progress.done()));
 			}
 		}));
 
 		this._register(autorun(reader => {
-			const model = this.branchChangesService.activeModel.read(reader);
-			const commits = model?.commits.read(reader) ?? [];
-			const selection = model?.selection.read(reader);
-			const state = model?.state.read(reader);
-			const base = model?.base.read(reader);
+			const models = this.branchChangesService.shownModels.read(reader);
+			const commitLists = models.map(model => model.commits.read(reader));
+			const selectionModel = this.branchChangesService.selectionModel.read(reader);
+			const selection = selectionModel?.selection.read(reader);
+			const state = this.branchChangesService.state.read(reader);
+			// The repository names on the rows show with the repository rows of the Changes view
+			const showsRepositories = this.branchChangesService.showsRepositories.read(reader);
+			const commitCount = commitLists.reduce((count, commits) => count + commits.length, 0);
+			const base = models.length === 1 ? models[0].base.read(reader) : undefined;
 
 			this.updateTitleDescription(base?.name);
 			this.allChangesElement.classList.toggle('selected', !selection);
-			const hideAllChanges = !model || state !== BranchChangesState.Ready;
+			const hideAllChanges = state !== BranchChangesState.Ready;
 			if (this.allChangesElement.classList.contains('hidden') !== hideAllChanges) {
 				this.allChangesElement.classList.toggle('hidden', hideAllChanges);
 				this.layoutList();
 			}
-			this.allChangesDetails.textContent = base
-				? localize('branchChanges.history.allChangesDetails', "{0} commits and uncommitted changes since {1}", commits.length, base.name)
-				: '';
-			this.updateTitle(commits.length ? localize('branchChanges.history.titleWithCount', "History ({0})", commits.length) : this.options.title);
-			this.messageElement.classList.toggle('hidden', !(state === BranchChangesState.Ready && commits.length === 0));
+			this.allChangesDetails.textContent = models.length > 1
+				? localize('branchChanges.history.allChangesDetailsRepositories', "{0} commits and uncommitted changes in {1} repositories", commitCount, models.length)
+				: base
+					? localize('branchChanges.history.allChangesDetails', "{0} commits and uncommitted changes since {1}", commitCount, base.name)
+					: '';
+			this.updateTitle(commitCount ? localize('branchChanges.history.titleWithCount', "History ({0})", commitCount) : this.options.title);
+			this.messageElement.classList.toggle('hidden', !(state === BranchChangesState.Ready && commitCount === 0));
 
 			this.runSyncingSelection(() => {
-				if (commits !== this.shownCommits) {
-					this.shownCommits = commits;
-					this.list.splice(0, this.list.length, commits);
+				const showsRepositoriesChanged = showsRepositories !== this.shownRepositories;
+				this.shownRepositories = showsRepositories;
+				if (showsRepositoriesChanged || commitLists.length !== this.shownCommitLists.length || commitLists.some((commits, index) => commits !== this.shownCommitLists[index])) {
+					this.shownCommitLists = commitLists;
+					this.shownCommits = mergeBranchCommits(
+						commitLists.map((commits, index) => commits.map(commit => ({ commit, model: models[index] }))),
+						item => item.commit.timestamp,
+					);
+					this.list.splice(0, this.list.length, this.shownCommits);
 				}
-				this.setListSelection(selection?.ids ?? []);
+				this.setListSelection(selectionModel, selection?.ids ?? []);
 			});
 		}));
 	}
 
-	/** Makes the list select exactly the commits `ids`, without telling the model. */
-	private setListSelection(ids: readonly string[]): void {
+	/** Makes the list select exactly the commits `ids` of `model`, without telling the models. */
+	private setListSelection(model: BranchChangesModel | undefined, ids: readonly string[]): void {
 		const selected = new Set(ids);
 		const indices: number[] = [];
-		this.shownCommits.forEach((commit, index) => {
-			if (selected.has(commit.id)) {
+		this.shownCommits.forEach((item, index) => {
+			if (item.model === model && selected.has(item.commit.id)) {
 				indices.push(index);
 			}
 		});
@@ -394,31 +426,38 @@ export class BranchChangesHistoryViewPane extends ViewPane {
 	}
 
 	private onDidChangeListSelection(): void {
-		const model = this.branchChangesService.activeModel.get();
-		if (this.isSyncingSelection || !model) {
+		if (this.isSyncingSelection) {
 			return;
 		}
 
-		const selection = model.selectCommits(this.list.getSelectedElements().map(commit => commit.id));
-		// Commits between the selected ones are selected too
-		this.runSyncingSelection(() => this.setListSelection(selection?.ids ?? []));
+		const selected = this.list.getSelectedElements();
+		if (!selected.length) {
+			this.branchChangesService.clearCommitSelection();
+			return;
+		}
+
+		// A selection holds the commits of one repository: that of the commit the user acted on. The anchor
+		// is that commit for a click and the start of a range for shift+click and shift+arrow, where the focus
+		// can be on a commit of another repository.
+		const model = [this.list.getAnchorElement(), this.list.getFocusedElements()[0]].find(item => !!item && selected.includes(item))?.model ?? selected[0].model;
+		const selection = this.branchChangesService.selectCommits(model, selected.filter(item => item.model === model).map(item => item.commit.id));
+		// Commits of the repository between the selected ones are selected too
+		this.runSyncingSelection(() => this.setListSelection(model, selection?.ids ?? []));
 	}
 
 	private openChanges(): void {
-		const model = this.branchChangesService.activeModel.get();
-		if (model) {
-			openBranchChanges(this.editorService, model).catch(onUnexpectedError);
-		}
+		openBranchChanges(this.editorService).catch(onUnexpectedError);
 	}
 
-	private onContextMenu(commit: ISCMHistoryItem | undefined, index: number | undefined, anchor: HTMLElement | IMouseEvent): void {
-		if (!commit || index === undefined) {
+	private onContextMenu(item: IBranchCommitItem | undefined, index: number | undefined, anchor: HTMLElement | IMouseEvent): void {
+		if (!item || index === undefined) {
 			return;
 		}
+		const commit = item.commit;
 
-		// The menu acts on the selection, which the commit joins when it is not part of it
+		// The menu acts on the selection, which the commit replaces when it is not part of it
 		if (!this.list.getSelection().includes(index)) {
-			this.list.setSelection([index]);
+			this.branchChangesService.selectCommits(item.model, [commit.id]);
 		}
 
 		const actions = new DisposableStore();
@@ -451,7 +490,7 @@ export class BranchChangesHistoryViewPane extends ViewPane {
 
 	/** Shows the changes of the whole branch, as no commit is selected. */
 	private showAllChanges(): void {
-		this.branchChangesService.activeModel.get()?.selectCommits([]);
+		this.branchChangesService.clearCommitSelection();
 	}
 
 	override focus(): void {

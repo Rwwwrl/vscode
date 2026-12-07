@@ -6,6 +6,7 @@
 import { Codicon } from '../../../../../base/common/codicons.js';
 import { isEqual } from '../../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
+import { URI } from '../../../../../base/common/uri.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
 import { ContextKeyExpr } from '../../../../../platform/contextkey/common/contextkey.js';
@@ -13,9 +14,10 @@ import { ServicesAccessor } from '../../../../../platform/instantiation/common/i
 import { ILabelService } from '../../../../../platform/label/common/label.js';
 import { IQuickInputService, IQuickPickItem, IQuickPickSeparator } from '../../../../../platform/quickinput/common/quickInput.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
-import { ISCMRepository, ViewMode } from '../../../scm/common/scm.js';
-import { BRANCH_CHANGES_CHANGES_VIEW_ID, BRANCH_CHANGES_HISTORY_VIEW_ID, BranchChangesBaseSource, BranchChangesCommandId, BranchChangesContextKeys, toShortCommitId } from '../../common/branchChanges/branchChanges.js';
+import { ViewMode } from '../../../scm/common/scm.js';
+import { BRANCH_CHANGES_CHANGES_VIEW_ID, BRANCH_CHANGES_HISTORY_VIEW_ID, BranchChangesBaseSource, BranchChangesCommandId, BranchChangesContextKeys, BranchChangesTarget, toShortCommitId } from '../../common/branchChanges/branchChanges.js';
 import { getVsadeRepositoryName } from '../../common/scmRepositories/scmRepositories.js';
+import { BranchChangesModel } from './branchChangesModel.js';
 import { openBranchChanges } from './branchChangesOpen.js';
 import { IBranchChangesService } from './branchChangesService.js';
 
@@ -46,33 +48,75 @@ registerAction2(class extends Action2 {
 		const quickInputService = accessor.get(IQuickInputService);
 		const labelService = accessor.get(ILabelService);
 
-		type RepositoryPick = IQuickPickItem & { readonly repository: ISCMRepository | undefined };
-		const auto: RepositoryPick = {
-			repository: undefined,
+		type TargetPick = IQuickPickItem & { readonly target: BranchChangesTarget };
+		const all: TargetPick = {
+			target: { kind: 'all' },
+			label: localize('branchChanges.pickRepository.all', "All Repositories"),
+			description: localize('branchChanges.pickRepository.allDescription', "Show the branch changes of every repository"),
+		};
+		const auto: TargetPick = {
+			target: { kind: 'auto' },
 			label: localize('branchChanges.pickRepository.auto', "Auto"),
 			description: localize('branchChanges.pickRepository.autoDescription', "Show the active repository of Source Control"),
 		};
-		const repositories = branchChangesService.repositories.get().map((repository): RepositoryPick => ({
-			repository,
+		const repositories = branchChangesService.repositories.get().map((repository): TargetPick => ({
+			target: { kind: 'repository', root: repository.provider.rootUri!.toString() },
 			label: getVsadeRepositoryName(repository),
 			description: labelService.getUriLabel(repository.provider.rootUri!),
 			iconClass: ThemeIcon.asClassName(Codicon.repo),
 		}));
-		// The picked repository while it is shown; Auto when nothing is picked or the picked one is not open
-		const picked = branchChangesService.pickedRepositoryRoot.get();
-		const shown = branchChangesService.activeModel.get()?.root;
-		const activePick = (picked && isEqual(picked, shown) ? repositories.find(pick => isEqual(pick.repository?.provider.rootUri, shown)) : undefined) ?? auto;
+		// The picked repository while it is shown; Auto when the picked one is not open
+		const target = branchChangesService.target.get();
+		const shown = branchChangesService.shownModels.get()[0]?.root.toString();
+		const activePick = target.kind === 'all' ? all
+			: target.kind === 'repository' && target.root === shown ? repositories.find(pick => pick.target.kind === 'repository' && pick.target.root === shown) ?? auto
+				: auto;
 
-		const pick = await quickInputService.pick<RepositoryPick>([auto, { type: 'separator' }, ...repositories], {
-			placeHolder: localize('branchChanges.pickRepository.placeholder', "Select the repository to show the branch changes of"),
+		const pick = await quickInputService.pick<TargetPick>([all, auto, { type: 'separator' }, ...repositories], {
+			placeHolder: localize('branchChanges.pickRepository.placeholder', "Select the repositories to show the branch changes of"),
 			matchOnDescription: true,
 			activeItem: activePick,
 		});
 		if (pick) {
-			branchChangesService.setPickedRepository(pick.repository);
+			branchChangesService.setTarget(pick.target);
 		}
 	}
 });
+
+/**
+ * The model whose base to choose: the repository at `root` (from a repository row of the Changes
+ * view), else the one with selected commits, else the only shown one; with several shown, the
+ * repository the user picks.
+ */
+async function pickBaseModel(branchChangesService: IBranchChangesService, quickInputService: IQuickInputService, root: URI | string | undefined): Promise<BranchChangesModel | undefined> {
+	const models = branchChangesService.shownModels.get();
+	if (root) {
+		const uri = URI.isUri(root) ? root : URI.parse(root);
+		return models.find(model => isEqual(model.root, uri));
+	}
+	const model = branchChangesService.selectionModel.get() ?? (models.length <= 1 ? models[0] : undefined);
+	if (model) {
+		return model;
+	}
+
+	type ModelPick = IQuickPickItem & { readonly model: BranchChangesModel };
+	const pick = await quickInputService.pick(models.map((model): ModelPick => {
+		const head = model.head.get();
+		const base = model.base.get();
+		return {
+			model,
+			label: branchChangesService.getRepositoryName(model, undefined),
+			description: head && base
+				? localize('branchChanges.pickBase.repositoryDescription', "{0} vs {1}", head.name, base.name)
+				: localize('branchChanges.pickBase.noBase', "No base"),
+			iconClass: ThemeIcon.asClassName(Codicon.repo),
+		};
+	}), {
+		placeHolder: localize('branchChanges.pickBase.repositoryPlaceholder', "Select the repository to choose the base of"),
+		matchOnDescription: true,
+	});
+	return pick?.model;
+}
 
 registerAction2(class extends Action2 {
 	constructor() {
@@ -89,11 +133,11 @@ registerAction2(class extends Action2 {
 		});
 	}
 
-	async run(accessor: ServicesAccessor): Promise<void> {
+	async run(accessor: ServicesAccessor, root?: URI | string): Promise<void> {
 		const branchChangesService = accessor.get(IBranchChangesService);
 		const quickInputService = accessor.get(IQuickInputService);
 
-		const model = branchChangesService.activeModel.get();
+		const model = await pickBaseModel(branchChangesService, quickInputService, root);
 		const historyProvider = model?.repository.provider.historyProvider.get();
 		if (!model || !historyProvider) {
 			return;
@@ -156,7 +200,7 @@ registerAction2(class extends Action2 {
 	}
 
 	run(accessor: ServicesAccessor): void {
-		accessor.get(IBranchChangesService).activeModel.get()?.refresh();
+		accessor.get(IBranchChangesService).refresh();
 	}
 });
 
@@ -210,11 +254,7 @@ registerAction2(class extends Action2 {
 	}
 
 	async run(accessor: ServicesAccessor): Promise<void> {
-		const editorService = accessor.get(IEditorService);
-		const model = accessor.get(IBranchChangesService).activeModel.get();
-		if (model) {
-			await openBranchChanges(editorService, model);
-		}
+		await openBranchChanges(accessor.get(IEditorService));
 	}
 });
 
@@ -232,6 +272,6 @@ registerAction2(class extends Action2 {
 	}
 
 	run(accessor: ServicesAccessor): void {
-		accessor.get(IBranchChangesService).activeModel.get()?.selectCommits([]);
+		accessor.get(IBranchChangesService).clearCommitSelection();
 	}
 });

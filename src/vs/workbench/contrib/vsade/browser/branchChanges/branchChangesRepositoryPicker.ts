@@ -8,14 +8,13 @@ import { ActionViewItem } from '../../../../../base/browser/ui/actionbar/actionV
 import { IDropdownMenuActionViewItemOptions } from '../../../../../base/browser/ui/dropdown/dropdownActionViewItem.js';
 import { IAction } from '../../../../../base/common/actions.js';
 import { Codicon } from '../../../../../base/common/codicons.js';
-import { autorun } from '../../../../../base/common/observable.js';
-import { isEqual } from '../../../../../base/common/resources.js';
+import { autorun, IReader } from '../../../../../base/common/observable.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
 import { IBranchChangesService } from './branchChangesService.js';
 
 /**
- * The repository picker in the titles of the Branch Changes views: the name of the shown repository,
+ * The repository picker in the titles of the Branch Changes views: All Repositories or the name of the shown repository,
  * like the repository picker of the Graph view, whose styles it shares.
  */
 export class BranchChangesRepositoryActionViewItem extends ActionViewItem {
@@ -32,11 +31,19 @@ export class BranchChangesRepositoryActionViewItem extends ActionViewItem {
 		super.render(container);
 
 		this._register(autorun(reader => {
-			this.branchChangesService.activeRepositoryName.read(reader);
-			this.branchChangesService.pickedRepositoryRoot.read(reader);
+			this.getName(reader);
 			this.updateLabel();
 			this.updateTooltip();
 		}));
+	}
+
+	/** The name of what the view shows: all repositories, or the name of the shown one. */
+	private getName(reader: IReader | undefined): string | undefined {
+		if (this.branchChangesService.target.read(reader).kind === 'all') {
+			return localize('branchChanges.repository.all', "All Repositories");
+		}
+		const model = this.branchChangesService.shownModels.read(reader)[0];
+		return model && this.branchChangesService.getRepositoryName(model, reader);
 	}
 
 	protected override updateLabel(): void {
@@ -46,19 +53,20 @@ export class BranchChangesRepositoryActionViewItem extends ActionViewItem {
 			const icon = $('.icon');
 			icon.classList.add(...ThemeIcon.asClassNameArray(Codicon.repo));
 			const name = $('.name');
-			name.textContent = this.branchChangesService.activeRepositoryName.get() ?? '';
+			name.textContent = this.getName(undefined) ?? '';
 
 			reset(this.label, icon, name);
 		}
 	}
 
 	protected override getTooltip(): string | undefined {
-		const name = this.branchChangesService.activeRepositoryName.get();
+		const name = this.getName(undefined);
 		if (!name) {
 			return this.action.label;
 		}
-		const picked = this.branchChangesService.pickedRepositoryRoot.get();
-		return picked && isEqual(picked, this.branchChangesService.activeModel.get()?.root)
+		const target = this.branchChangesService.target.get();
+		const shown = this.branchChangesService.shownModels.get()[0]?.root.toString();
+		return target.kind === 'all' || (target.kind === 'repository' && target.root === shown)
 			? name
 			: localize('branchChanges.repository.auto', "{0} (the active repository of Source Control)", name);
 	}

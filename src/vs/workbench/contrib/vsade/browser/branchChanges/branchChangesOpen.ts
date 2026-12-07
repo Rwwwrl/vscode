@@ -7,7 +7,7 @@ import { basename } from '../../../../../base/common/resources.js';
 import { localize } from '../../../../../nls.js';
 import { ITextEditorOptions } from '../../../../../platform/editor/common/editor.js';
 import { ACTIVE_GROUP, IEditorService, SIDE_GROUP } from '../../../../services/editor/common/editorService.js';
-import { BranchChangesScope, describeBranchChangesScope, getBranchChangeDiffResources, getBranchChangesMultiDiffSource, IBranchChange } from '../../common/branchChanges/branchChanges.js';
+import { BranchChangesScope, describeBranchChangesScope, getBranchChangeDiffResources, getBranchChangesMultiDiffSource, getBranchChangesViewMultiDiffSource, IBranchChange } from '../../common/branchChanges/branchChanges.js';
 import { BranchChangesModel } from './branchChangesModel.js';
 
 /** The title of a diff of `change`: the file name and what the changes are those of. */
@@ -48,8 +48,21 @@ export async function openBranchChange(editorService: IEditorService, model: Bra
 	}, sideBySide ? SIDE_GROUP : ACTIVE_GROUP);
 }
 
-/** Opens the changes of `model` in one multi-file diff editor that follows the selected commits. */
-export async function openBranchChanges(editorService: IEditorService, model: BranchChangesModel): Promise<void> {
+/**
+ * Opens the changes the view shows, of every shown repository, in one multi-file diff editor that
+ * follows the view: the repositories shown and the selected commits.
+ */
+export async function openBranchChanges(editorService: IEditorService): Promise<void> {
+	await editorService.openEditor({
+		multiDiffSource: getBranchChangesViewMultiDiffSource(),
+		// The label follows the selected commits once the editor resolves its source; this one is kept for restoring it
+		label: getBranchChangesEditorLabel(undefined),
+		options: { pinned: true },
+	});
+}
+
+/** Opens the changes of `model` in one multi-file diff editor that follows its selected commits. */
+export async function openRepositoryBranchChanges(editorService: IEditorService, model: BranchChangesModel): Promise<void> {
 	await editorService.openEditor({
 		multiDiffSource: getBranchChangesMultiDiffSource(model.root),
 		label: getBranchChangesEditorLabel(model.changesScope.get()),

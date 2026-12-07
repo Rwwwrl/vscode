@@ -7,6 +7,7 @@ import { CancellationTokenSource } from '../../../../../base/common/cancellation
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { Disposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { IObservable, observableValue, transaction } from '../../../../../base/common/observable.js';
+import { isEqual } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
@@ -14,7 +15,7 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import { QueryBuilder } from '../../../../services/search/common/queryBuilder.js';
 import { ISearchService } from '../../../../services/search/common/search.js';
-import { hasModifiedSide } from '../../common/branchChanges/branchChanges.js';
+import { hasModifiedSide, withoutRepositoryRoots } from '../../common/branchChanges/branchChanges.js';
 import { IMultibufferTextQuery, MultibufferSearchScope, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
 import { mapTextSearchResults } from '../../common/multibuffer/multibufferSearchResults.js';
 import { BranchChangesState } from '../branchChanges/branchChangesModel.js';
@@ -141,21 +142,26 @@ export class MultibufferTextSearch extends Disposable {
 	private async getScopeFiles(scope: MultibufferSearchScope): Promise<ScopeFiles> {
 		switch (scope) {
 			case MultibufferSearchScope.BranchChanges: {
-				const model = this.branchChangesService.activeModel.get();
-				if (!model) {
+				const models = this.branchChangesService.shownModels.get();
+				if (!models.length) {
 					return { kind: 'message', message: localize('multibuffer.branchChanges.noRepository', "There is no git repository to search the branch changes of.") };
 				}
-				const changes = await model.readAllChanges();
-				if (!changes) {
+				// The changes of the whole branch of every shown repository, whatever commits are selected
+				const roots = this.branchChangesService.repositories.get().map(repository => repository.provider.rootUri!);
+				const changes = await Promise.all(models.map(async model => {
+					const modelChanges = await model.readAllChanges();
+					return modelChanges && withoutRepositoryRoots(modelChanges, roots.filter(root => !isEqual(root, model.root)));
+				}));
+				if (changes.every(modelChanges => !modelChanges)) {
 					return {
 						kind: 'message',
-						message: model.state.get() === BranchChangesState.NoBase
+						message: models.some(model => model.state.get() === BranchChangesState.NoBase)
 							? localize('multibuffer.branchChanges.noBase', "The branch has no base to compare with: run Branch Changes: Choose Base...")
 							: localize('multibuffer.branchChanges.noHistory', "The branch changes of this repository cannot be read.")
 					};
 				}
 				// A deleted file has no text to search
-				const files = changes.filter(hasModifiedSide).map(change => change.uri);
+				const files = changes.flatMap(modelChanges => modelChanges ?? []).filter(hasModifiedSide).map(change => change.uri);
 				return files.length > 0 ? { kind: 'files', files } : { kind: 'message', message: localize('multibuffer.branchChanges.noChanges', "The branch has no changed files.") };
 			}
 		}

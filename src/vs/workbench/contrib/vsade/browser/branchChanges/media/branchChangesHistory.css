@@ -120,6 +120,15 @@
 	font-family: var(--monaco-monospace-font);
 }
 
+/* The repository of the commit, when the view shows several */
+.vsade-branch-changes-history .vsade-branch-changes-commit .details .repository {
+	flex-shrink: 0;
+	max-width: 40%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .vsade-branch-changes-history .monaco-list.focused .monaco-list-row.selected .vsade-branch-changes-commit .details {
 	color: inherit;
 	opacity: 0.8;

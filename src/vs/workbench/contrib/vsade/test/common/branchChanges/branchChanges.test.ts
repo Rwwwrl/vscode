@@ -7,8 +7,12 @@ import assert from 'assert';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { ISCMHistoryItem } from '../../../../scm/common/history.js';
-import { BranchChangesScope, BranchChangeStatus, BranchChangeWorkingTreeState, combineWorkingTreeStates, describeBranchChangesScope, getBranchChangeDiffResources, getBranchChangeDragResource, getBranchChangeResources, getBranchChangesMultiDiffSource, getBranchCommits, getEmptyTreeId, IBranchChange, parseBranchChangesMultiDiffSource, resolveBranchChangesBase, resolveBranchChangesRepository, resolveCommitSelection, toBranchChanges, toRefName, getWorkingTreeStates, toWorkingTreeStates } from '../../../common/branchChanges/branchChanges.js';
+import { BranchChangesMultiDiffSource, BranchChangesScope, BranchChangeStatus, combineBranchChangesStates, getBranchChangesViewMultiDiffSource, mergeBranchCommits, parseBranchChangesTarget, serializeBranchChangesTarget, withoutRepositoryRoots, BranchChangeWorkingTreeState, combineWorkingTreeStates, describeBranchChangesScope, getBranchChangeDiffResources, getBranchChangeDragResource, getBranchChangeResources, getBranchChangesMultiDiffSource, getBranchCommits, getEmptyTreeId, IBranchChange, parseBranchChangesMultiDiffSource, resolveBranchChangesBase, resolveBranchChangesRepository, resolveCommitSelection, toBranchChanges, toRefName, getWorkingTreeStates, toWorkingTreeStates } from '../../../common/branchChanges/branchChanges.js';
 import { parseGitResource } from '../../../common/gitResource.js';
+
+function describeSource(source: BranchChangesMultiDiffSource | undefined): string | undefined {
+	return source && (source.kind === 'view' ? 'view' : `repository ${source.root.toString()}`);
+}
 
 function item(id: string, ...parentIds: string[]): ISCMHistoryItem {
 	return { id, parentIds, subject: id, message: id };
@@ -181,14 +185,16 @@ suite('Branch changes', () => {
 			commit: describeBranchChangesScope({ kind: 'commits', newest: 'a1b2c3d4e5', oldest: 'a1b2c3d4e5', original: 'x' }),
 			range: describeBranchChangesScope({ kind: 'commits', newest: 'e5f6a7b8c9', oldest: 'a1b2c3d4e5', original: 'x' }),
 			emptyTrees: [getEmptyTreeId('a'.repeat(40)), getEmptyTreeId('a'.repeat(64))],
-			source: parseBranchChangesMultiDiffSource(source)?.toString(),
+			source: describeSource(parseBranchChangesMultiDiffSource(source)),
+			viewSource: describeSource(parseBranchChangesMultiDiffSource(getBranchChangesViewMultiDiffSource())),
 			notASource: parseBranchChangesMultiDiffSource(root),
 		}, {
 			all: { kind: 'all', mergeBase: '01234567' },
 			commit: { kind: 'commit', commit: 'a1b2c3d4' },
 			range: { kind: 'range', range: 'a1b2c3d4^..e5f6a7b8' },
 			emptyTrees: ['4b825dc642cb6eb9a060e54bf8d69288fbee4904', '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321'],
-			source: root.toString(),
+			source: `repository ${root.toString()}`,
+			viewSource: 'view',
 			notASource: undefined,
 		});
 	});
@@ -210,6 +216,62 @@ suite('Branch changes', () => {
 			autoWithActiveNotCandidate: 'app',
 			autoWithoutActive: 'app',
 			none: undefined,
+		});
+	});
+
+	test('stores what the view shows: all repositories by default, Auto or a picked repository', () => {
+		const stored = [undefined, '', 'auto', 'file:///app/enterprise'];
+		assert.deepStrictEqual({
+			parsed: stored.map(value => parseBranchChangesTarget(value)),
+			roundTrip: stored.map(value => serializeBranchChangesTarget(parseBranchChangesTarget(value))),
+		}, {
+			parsed: [{ kind: 'all' }, { kind: 'all' }, { kind: 'auto' }, { kind: 'repository', root: 'file:///app/enterprise' }],
+			roundTrip: [undefined, undefined, 'auto', 'file:///app/enterprise'],
+		});
+	});
+
+	test('combines the states of the shown repositories', () => {
+		assert.deepStrictEqual([
+			combineBranchChangesStates([]),
+			combineBranchChangesStates(['noBase', 'ready', 'loading']),
+			combineBranchChangesStates(['noHistory', 'loading']),
+			combineBranchChangesStates(['noHistory', 'noBase']),
+			combineBranchChangesStates(['noHistory']),
+		], ['none', 'ready', 'loading', 'noBase', 'noHistory']);
+	});
+
+	test('merges the commits of several repositories by time, keeping the order of each', () => {
+		const commit = (id: string, timestamp: number | undefined) => ({ id, timestamp });
+		const app = [commit('a3', 30), commit('a2', 10), commit('a1', 20)];
+		const cvat = [commit('c2', 25), commit('c1', 5)];
+		const models = [commit('m1', 30)];
+		const ids = (lists: readonly (readonly { id: string; timestamp: number | undefined }[])[]) => mergeBranchCommits(lists, item => item.timestamp).map(item => item.id);
+		assert.deepStrictEqual({
+			merged: ids([app, cvat, models]),
+			oneList: ids([app]),
+			withoutTimes: ids([[commit('x2', undefined), commit('x1', undefined)], [commit('y1', 1)]]),
+			none: ids([[], []]),
+		}, {
+			merged: ['a3', 'm1', 'c2', 'a2', 'a1', 'c1'],
+			oneList: ['a3', 'a2', 'a1'],
+			withoutTimes: ['y1', 'x2', 'x1'],
+			none: [],
+		});
+	});
+
+	test('leaves out the folders of other repositories (submodules)', () => {
+		const changes = toBranchChanges([
+			{ uri: file('src/a.ts'), originalUri: file('src/a.ts'), modifiedUri: file('src/a.ts') },
+			{ uri: file('cvat'), originalUri: file('cvat'), modifiedUri: file('cvat') },
+		]);
+		assert.deepStrictEqual({
+			withSubmodule: withoutRepositoryRoots(changes, [file('cvat'), URI.file('/other')]).map(change => change.uri.path),
+			withoutRoots: withoutRepositoryRoots(changes, []) === changes,
+			noneMatching: withoutRepositoryRoots(changes, [URI.file('/other')]) === changes,
+		}, {
+			withSubmodule: ['/repo/src/a.ts'],
+			withoutRoots: true,
+			noneMatching: true,
 		});
 	});
 });

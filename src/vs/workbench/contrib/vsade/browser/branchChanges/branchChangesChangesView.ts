@@ -17,13 +17,18 @@ import { ITreeContextMenuEvent, ITreeDragAndDrop, ITreeDragOverReaction, ITreeNo
 import { IAction, toAction } from '../../../../../base/common/actions.js';
 import { compareFileNames } from '../../../../../base/common/comparers.js';
 import { Iterable } from '../../../../../base/common/iterator.js';
+import { Codicon } from '../../../../../base/common/codicons.js';
+import { structuralEquals } from '../../../../../base/common/equals.js';
 import { DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../../base/common/network.js';
-import { autorun, derived, observableFromEvent } from '../../../../../base/common/observable.js';
+import { autorun, IReader, observableFromEvent } from '../../../../../base/common/observable.js';
 import { IResourceNode, ResourceTree } from '../../../../../base/common/resourceTree.js';
 import { basename, dirname } from '../../../../../base/common/resources.js';
+import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
+import { CountBadge } from '../../../../../base/browser/ui/countBadge/countBadge.js';
+import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IContextKeyService } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IContextMenuService } from '../../../../../platform/contextview/browser/contextView.js';
@@ -36,6 +41,7 @@ import { ILabelService } from '../../../../../platform/label/common/label.js';
 import { IOpenEvent, WorkbenchCompressibleObjectTree } from '../../../../../platform/list/browser/listService.js';
 import { observableConfigValue } from '../../../../../platform/observable/common/platformObservableUtils.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
+import { defaultCountBadgeStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { IFileIconTheme, IThemeService } from '../../../../../platform/theme/common/themeService.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import { IResourceLabel, ResourceLabels } from '../../../../browser/labels.js';
@@ -51,39 +57,99 @@ import { FileFilterWidget } from '../fileFilter/fileFilterWidget.js';
 import { BRANCH_CHANGES_CHANGES_VIEW_ID, BranchChangesCommandId, BranchChangesScope, BranchChangeWorkingTreeState, combineWorkingTreeStates, describeBranchChangesScope, getBranchChangeDragResource, hasModifiedSide, IBranchChange } from '../../common/branchChanges/branchChanges.js';
 import { toBranchChangeLabelResource } from './branchChangesDecorations.js';
 import { BranchChangesModel, BranchChangesState } from './branchChangesModel.js';
-import { openBranchChange } from './branchChangesOpen.js';
+import { openBranchChange, openRepositoryBranchChanges } from './branchChangesOpen.js';
 import { BranchChangesRepositoryActionViewItem } from './branchChangesRepositoryPicker.js';
 import { IBranchChangesService } from './branchChangesService.js';
 
-/** A changed file, or a folder of the changed files in the tree view. */
-type BranchChangesTreeElement = IBranchChange | IResourceNode<IBranchChange, void>;
+/** A changed file of the branch of one of the shown repositories. */
+interface IBranchChangeItem {
+	readonly change: IBranchChange;
+	readonly model: BranchChangesModel;
+}
 
-function isFolder(element: BranchChangesTreeElement): element is IResourceNode<IBranchChange, void> {
+/** A folder of the changed files of one repository in the tree view; its context is the repository's model. */
+type BranchChangesFolder = IResourceNode<IBranchChangeItem, BranchChangesModel>;
+
+/** The row of a repository when the view shows several, with its changes below it. */
+class RepositoryElement {
+	constructor(
+		readonly model: BranchChangesModel,
+		/** The repository has no changes to show below its row, as it has no base. */
+		readonly empty: boolean,
+	) { }
+}
+
+/** A repository, a changed file, or a folder of the changed files in the tree view. */
+type BranchChangesTreeElement = RepositoryElement | IBranchChangeItem | BranchChangesFolder;
+
+function isFolder(element: BranchChangesTreeElement): element is BranchChangesFolder {
 	return ResourceTree.isResourceNode(element);
+}
+
+function isFile(element: BranchChangesTreeElement): element is IBranchChangeItem {
+	return !isFolder(element) && !(element instanceof RepositoryElement);
+}
+
+/** The model of the repository `element` belongs to. */
+function getElementModel(element: BranchChangesTreeElement): BranchChangesModel {
+	return isFolder(element) ? element.context : element.model;
 }
 
 /** How the folders of the tree view open: on their own, or as the file filter decides. */
 interface IFolderState {
 	/** The folders the file filter opens, `undefined` while it filters nothing. */
-	readonly expanded: ReadonlySet<IResourceNode<IBranchChange, void>> | undefined;
+	readonly expanded: ReadonlySet<BranchChangesFolder> | undefined;
 	/** Set the folders to the state of the filter, instead of keeping the state the user gave them. */
 	readonly reset: boolean;
 }
 
-/** The elements of the changes: flat in the list view, nested folders in the tree view. */
-function toTreeElements(changes: readonly IBranchChange[], viewMode: ViewMode, root: URI, getFolderState: (tree: ResourceTree<IBranchChange, void>) => IFolderState): ICompressedTreeElement<BranchChangesTreeElement>[] {
-	if (viewMode === ViewMode.List) {
-		return changes.map(change => ({ element: change, incompressible: true }));
-	}
-
-	const tree = new ResourceTree<IBranchChange, void>(undefined, root);
-	for (const change of changes) {
-		tree.add(change.uri, change);
-	}
-	return toFolderChildren(tree.root, getFolderState(tree));
+/** The shown changes of one repository: those the file filter lets through. */
+interface IShownSection {
+	readonly model: BranchChangesModel;
+	readonly items: readonly IBranchChangeItem[];
+	/** The repository has no base: its row shows, without changes, so that Choose Base is at hand. */
+	readonly noBase: boolean;
 }
 
-function getCollapseState(folder: IResourceNode<IBranchChange, void>, state: IFolderState): ObjectTreeElementCollapseState {
+/** What a render of the tree knows of the rows that a kept node of the tree no longer tells. */
+interface IRenderedTree {
+	/** The files under each folder (by identity), at any depth; a folder the tree keeps holds the files it had when it was added. */
+	readonly folderFiles: Map<string, IBranchChangeItem[]>;
+	/** The shown files of each repository, by root. */
+	readonly repositoryFiles: Map<string, readonly IBranchChangeItem[]>;
+	/** The folders the file filter opens, by identity; `undefined` while it filters nothing. */
+	readonly expandedFolders: Set<string> | undefined;
+}
+
+const identityProvider = new class implements IIdentityProvider<BranchChangesTreeElement> {
+	getId(element: BranchChangesTreeElement): string {
+		if (element instanceof RepositoryElement) {
+			// A repository that gets changes is a new row, as a kept row does not become collapsible
+			return `repository:${element.model.root.toString()}${element.empty ? ':empty' : ''}`;
+		}
+		if (isFolder(element)) {
+			return `folder:${element.context.root.toString()}:${element.uri.toString()}`;
+		}
+		// A file whose status changes is a new row, since a row that keeps its identity is not rendered again
+		return `file:${element.model.root.toString()}:${element.change.status}:${element.change.uri.toString()}:${element.change.originalUri?.toString() ?? ''}`;
+	}
+};
+
+/** The elements of the changes of one repository: flat in the list view, nested folders in the tree view. */
+function toChangeElements(section: IShownSection, viewMode: ViewMode, rendered: IRenderedTree, getFolderState: (tree: ResourceTree<IBranchChangeItem, BranchChangesModel>) => IFolderState): ICompressedTreeElement<BranchChangesTreeElement>[] {
+	rendered.repositoryFiles.set(section.model.root.toString(), section.items);
+	if (viewMode === ViewMode.List) {
+		return section.items.map(item => ({ element: item, incompressible: true }));
+	}
+
+	const tree = new ResourceTree<IBranchChangeItem, BranchChangesModel>(section.model, section.model.root);
+	for (const item of section.items) {
+		tree.add(item.change.uri, item);
+	}
+	return toFolderChildren(tree.root, getFolderState(tree), rendered);
+}
+
+function getCollapseState(folder: BranchChangesFolder, state: IFolderState): ObjectTreeElementCollapseState {
 	if (!state.expanded) {
 		// New folders are expanded, known ones keep their state
 		return state.reset ? ObjectTreeElementCollapseState.Expanded : ObjectTreeElementCollapseState.PreserveOrExpanded;
@@ -95,7 +161,7 @@ function getCollapseState(folder: IResourceNode<IBranchChange, void>, state: IFo
 	return expanded ? ObjectTreeElementCollapseState.PreserveOrExpanded : ObjectTreeElementCollapseState.PreserveOrCollapsed;
 }
 
-function toFolderChildren(folder: IResourceNode<IBranchChange, void>, state: IFolderState): ICompressedTreeElement<BranchChangesTreeElement>[] {
+function toFolderChildren(folder: BranchChangesFolder, state: IFolderState, rendered: IRenderedTree): ICompressedTreeElement<BranchChangesTreeElement>[] {
 	// Folders first, like the tree view of Source Control
 	const children = [...folder.children].sort((a, b) => {
 		const aIsFolder = a.element === undefined;
@@ -108,13 +174,28 @@ function toFolderChildren(folder: IResourceNode<IBranchChange, void>, state: IFo
 			return { element: child.element, incompressible: true };
 		}
 
+		rendered.folderFiles.set(identityProvider.getId(child), [...getFolderFiles(child)]);
+		if (state.expanded?.has(child)) {
+			rendered.expandedFolders?.add(identityProvider.getId(child));
+		}
 		return {
 			element: child,
-			children: toFolderChildren(child, state),
+			children: toFolderChildren(child, state, rendered),
 			collapsed: getCollapseState(child, state),
 			incompressible: !child.parent?.parent,
 		};
 	});
+}
+
+/** The files of a folder of the tree view, at any depth. */
+function* getFolderFiles(folder: BranchChangesFolder): Iterable<IBranchChangeItem> {
+	for (const child of folder.children) {
+		if (child.element) {
+			yield child.element;
+		} else {
+			yield* getFolderFiles(child);
+		}
+	}
 }
 
 class BranchChangesDelegate implements IListVirtualDelegate<BranchChangesTreeElement> {
@@ -123,18 +204,8 @@ class BranchChangesDelegate implements IListVirtualDelegate<BranchChangesTreeEle
 		return 22;
 	}
 
-	getTemplateId(): string {
-		return BranchChangesRenderer.TEMPLATE_ID;
-	}
-}
-
-class BranchChangesIdentityProvider implements IIdentityProvider<BranchChangesTreeElement> {
-
-	getId(element: BranchChangesTreeElement): string {
-		// A file whose status changes is a new row, since a row that keeps its identity is not rendered again
-		return isFolder(element)
-			? `folder:${element.uri.toString()}`
-			: `file:${element.status}:${element.uri.toString()}:${element.originalUri?.toString() ?? ''}`;
+	getTemplateId(element: BranchChangesTreeElement): string {
+		return element instanceof RepositoryElement ? RepositoryRenderer.TEMPLATE_ID : BranchChangesRenderer.TEMPLATE_ID;
 	}
 }
 
@@ -142,31 +213,44 @@ class BranchChangesKeyboardNavigationLabelProvider implements ICompressibleKeybo
 
 	constructor(
 		private readonly viewMode: () => ViewMode,
+		private readonly getRepositoryName: (model: BranchChangesModel) => string,
 		@ILabelService private readonly labelService: ILabelService,
 	) { }
 
 	getKeyboardNavigationLabel(element: BranchChangesTreeElement): { toString(): string } | { toString(): string }[] {
+		if (element instanceof RepositoryElement) {
+			return this.getRepositoryName(element.model);
+		}
 		if (isFolder(element)) {
 			return element.name;
 		}
 
 		// In the list view, match the file name first and then the path
 		return this.viewMode() === ViewMode.List
-			? [basename(element.uri), this.labelService.getUriLabel(element.uri, { relative: true })]
-			: basename(element.uri);
+			? [basename(element.change.uri), this.labelService.getUriLabel(element.change.uri, { relative: true })]
+			: basename(element.change.uri);
 	}
 
 	getCompressedNodeKeyboardNavigationLabel(elements: BranchChangesTreeElement[]): { toString(): string | undefined } | undefined {
-		return elements.map(element => isFolder(element) ? element.name : basename(element.uri)).join('/');
+		return elements.map(element => isFolder(element) ? element.name : this.getKeyboardNavigationLabel(element).toString()).join('/');
 	}
 }
 
 /** Where the uncommitted changes of the files of the shown changes stand, and whether they are those of the whole branch. */
 interface IWorkingTreeStateProvider {
-	/** The state of a file, or of the files in a folder; undefined without uncommitted changes. */
+	/** The state of a file, or of the files in a folder or repository; undefined without uncommitted changes. */
 	getState(element: BranchChangesTreeElement): BranchChangeWorkingTreeState | undefined;
-	/** Whether the shown changes are those of the whole branch, where a file without uncommitted changes is dimmed. */
-	isWholeBranch(): boolean;
+	/** Whether the changes `element` is part of are those of the whole branch, where a file without uncommitted changes is dimmed. */
+	isWholeBranch(element: BranchChangesTreeElement): boolean;
+}
+
+/** What the row of a repository shows. */
+interface IRepositoryRowProvider {
+	getName(model: BranchChangesModel): string;
+	/** The branch and its base, or the selected commits. */
+	getDescription(element: RepositoryElement): string | undefined;
+	/** How many changed files the repository shows. */
+	getCount(model: BranchChangesModel): number;
 }
 
 function describeWorkingTreeState(state: BranchChangeWorkingTreeState | undefined): string | undefined {
@@ -178,21 +262,11 @@ function describeWorkingTreeState(state: BranchChangeWorkingTreeState | undefine
 	}
 }
 
-/** The files of a folder of the tree view, at any depth. */
-function* getFolderFiles(folder: IResourceNode<IBranchChange, void>): Iterable<IBranchChange> {
-	for (const child of folder.children) {
-		if (child.element) {
-			yield child.element;
-		} else {
-			yield* getFolderFiles(child);
-		}
-	}
-}
-
 class BranchChangesAccessibilityProvider implements IListAccessibilityProvider<BranchChangesTreeElement> {
 
 	constructor(
 		private readonly states: IWorkingTreeStateProvider,
+		private readonly repositories: IRepositoryRowProvider,
 		@ILabelService private readonly labelService: ILabelService,
 		@IDecorationsService private readonly decorationsService: IDecorationsService,
 	) { }
@@ -202,12 +276,16 @@ class BranchChangesAccessibilityProvider implements IListAccessibilityProvider<B
 	}
 
 	getAriaLabel(element: BranchChangesTreeElement): string {
+		if (element instanceof RepositoryElement) {
+			return [this.repositories.getName(element.model), this.repositories.getDescription(element)].filter(part => !!part).join(', ');
+		}
 		if (isFolder(element)) {
 			return this.labelService.getUriLabel(element.uri, { relative: true, noPrefix: true }) || element.name;
 		}
 
-		const result = [basename(element.uri)];
-		const status = this.decorationsService.getDecoration(toBranchChangeLabelResource(element), false)?.tooltip;
+		const change = element.change;
+		const result = [basename(change.uri)];
+		const status = this.decorationsService.getDecoration(toBranchChangeLabelResource(change), false)?.tooltip;
 		if (status) {
 			result.push(status);
 		}
@@ -215,7 +293,7 @@ class BranchChangesAccessibilityProvider implements IListAccessibilityProvider<B
 		if (state) {
 			result.push(state);
 		}
-		const path = this.labelService.getUriLabel(dirname(element.uri), { relative: true, noPrefix: true });
+		const path = this.labelService.getUriLabel(dirname(change.uri), { relative: true, noPrefix: true });
 		if (path) {
 			result.push(path);
 		}
@@ -261,7 +339,7 @@ class BranchChangesRenderer implements ICompressibleTreeRenderer<BranchChangesTr
 		template.state.classList.toggle('staged', state === BranchChangeWorkingTreeState.Staged);
 		template.state.classList.toggle('unstaged', state === BranchChangeWorkingTreeState.Unstaged || state === BranchChangeWorkingTreeState.PartiallyStaged);
 		template.stateDescription = describeWorkingTreeState(state);
-		template.element.classList.toggle('committed', !state && this.states.isWholeBranch());
+		template.element.classList.toggle('committed', !state && this.states.isWholeBranch(element));
 	}
 
 	renderElement(node: ITreeNode<BranchChangesTreeElement, void>, index: number, template: IBranchChangeTemplate): void {
@@ -274,15 +352,19 @@ class BranchChangesRenderer implements ICompressibleTreeRenderer<BranchChangesTr
 			return;
 		}
 
-		const path = this.labelService.getUriLabel(element.uri, { relative: true });
-		const title = element.originalUri
-			? localize('branchChanges.renamedFrom', "{0} (renamed from {1})", path, this.labelService.getUriLabel(element.originalUri, { relative: true }))
+		if (element instanceof RepositoryElement) {
+			return;
+		}
+		const change = element.change;
+		const path = this.labelService.getUriLabel(change.uri, { relative: true });
+		const title = change.originalUri
+			? localize('branchChanges.renamedFrom', "{0} (renamed from {1})", path, this.labelService.getUriLabel(change.originalUri, { relative: true }))
 			: path;
-		template.label.setFile(toBranchChangeLabelResource(element), { fileKind: FileKind.FILE, hidePath, title, fileDecorations: { colors: false, badges: true } });
+		template.label.setFile(toBranchChangeLabelResource(change), { fileKind: FileKind.FILE, hidePath, title, fileDecorations: { colors: false, badges: true } });
 	}
 
 	renderCompressedElements(node: ITreeNode<ICompressedTreeNode<BranchChangesTreeElement>, void>, index: number, template: IBranchChangeTemplate): void {
-		const folders = node.element.elements as IResourceNode<IBranchChange, void>[];
+		const folders = node.element.elements as BranchChangesFolder[];
 		const folder = folders[folders.length - 1];
 		this.renderState(folder, template);
 		template.label.setResource({ resource: folder.uri, name: folders.map(element => element.name) }, {
@@ -298,23 +380,95 @@ class BranchChangesRenderer implements ICompressibleTreeRenderer<BranchChangesTr
 	}
 }
 
+interface IRepositoryTemplate {
+	readonly name: HTMLElement;
+	readonly description: HTMLElement;
+	readonly count: CountBadge;
+	readonly countElement: HTMLElement;
+	/** The dot that tells where the uncommitted changes of the repository's shown files stand. */
+	readonly state: HTMLElement;
+	stateDescription: string | undefined;
+	readonly disposables: DisposableStore;
+}
+
+/** The row of a repository: its name, branch and base (or selected commits), how many files changed and their uncommitted changes. */
+class RepositoryRenderer implements ICompressibleTreeRenderer<BranchChangesTreeElement, void, IRepositoryTemplate> {
+
+	static readonly TEMPLATE_ID = 'vsade.branchChanges.repository';
+	readonly templateId = RepositoryRenderer.TEMPLATE_ID;
+
+	constructor(
+		private readonly repositories: IRepositoryRowProvider,
+		private readonly states: IWorkingTreeStateProvider,
+		@IHoverService private readonly hoverService: IHoverService,
+	) { }
+
+	renderTemplate(container: HTMLElement): IRepositoryTemplate {
+		const element = append(container, $('.vsade-branch-changes-repository'));
+		append(element, $(`span.icon${ThemeIcon.asCSSSelector(Codicon.repo)}`));
+		const name = append(element, $('span.name'));
+		const description = append(element, $('span.description'));
+		const countElement = append(element, $('.count'));
+		const state = append(element, $('.vsade-branch-changes-state'));
+		const disposables = new DisposableStore();
+		const count = disposables.add(new CountBadge(countElement, {}, defaultCountBadgeStyles));
+		const template: IRepositoryTemplate = { name, description, count, countElement, state, stateDescription: undefined, disposables };
+		disposables.add(this.hoverService.setupDelayedHover(state, () => ({ content: template.stateDescription ?? '' })));
+		return template;
+	}
+
+	renderElement(node: ITreeNode<BranchChangesTreeElement, void>, index: number, template: IRepositoryTemplate): void {
+		this.renderRepository(node.element, template);
+	}
+
+	renderCompressedElements(node: ITreeNode<ICompressedTreeNode<BranchChangesTreeElement>, void>, index: number, template: IRepositoryTemplate): void {
+		// Repository rows are incompressible
+		const elements = node.element.elements;
+		this.renderRepository(elements[elements.length - 1], template);
+	}
+
+	private renderRepository(element: BranchChangesTreeElement, template: IRepositoryTemplate): void {
+		if (!(element instanceof RepositoryElement)) {
+			return;
+		}
+
+		template.name.textContent = this.repositories.getName(element.model);
+		template.description.textContent = this.repositories.getDescription(element) ?? '';
+		template.count.setCount(this.repositories.getCount(element.model));
+		template.countElement.classList.toggle('hidden', element.empty);
+
+		const state = this.states.getState(element);
+		template.state.classList.toggle('staged', state === BranchChangeWorkingTreeState.Staged);
+		template.state.classList.toggle('unstaged', state === BranchChangeWorkingTreeState.Unstaged || state === BranchChangeWorkingTreeState.PartiallyStaged);
+		template.stateDescription = describeWorkingTreeState(state);
+	}
+
+	disposeTemplate(template: IRepositoryTemplate): void {
+		template.disposables.dispose();
+	}
+}
+
 /**
  * Makes the rows draggable as those of the Source Control view are, for example into the Agent Dock: a file
  * goes on the drag as the document that shows its changes, a folder as a folder.
  */
 class BranchChangesDragAndDrop implements ITreeDragAndDrop<BranchChangesTreeElement> {
 
-	constructor(
-		private readonly getModel: () => BranchChangesModel | undefined,
-		private readonly instantiationService: IInstantiationService,
-	) { }
+	constructor(private readonly instantiationService: IInstantiationService) { }
 
 	getDragURI(element: BranchChangesTreeElement): string | null {
-		return element.uri.toString();
+		if (element instanceof RepositoryElement) {
+			return null;
+		}
+		return (isFolder(element) ? element.uri : element.change.uri).toString();
 	}
 
 	getDragLabel(elements: BranchChangesTreeElement[]): string | undefined {
-		return elements.length === 1 ? basename(elements[0].uri) : String(elements.length);
+		const element = elements[0];
+		if (elements.length !== 1 || element instanceof RepositoryElement) {
+			return String(elements.length);
+		}
+		return basename(isFolder(element) ? element.uri : element.change.uri);
 	}
 
 	onDragStart(data: IDragAndDropData, originalEvent: DragEvent): void {
@@ -333,14 +487,16 @@ class BranchChangesDragAndDrop implements ITreeDragAndDrop<BranchChangesTreeElem
 	}
 
 	private getResources(elements: readonly BranchChangesTreeElement[]): IResourceStat[] {
-		const model = this.getModel();
-		const scope = model?.changesScope.get();
 		const result: IResourceStat[] = [];
 		const seen = new Set<string>();
 		for (const element of elements) {
+			if (element instanceof RepositoryElement) {
+				continue;
+			}
+			const scope = isFolder(element) ? undefined : element.model.changesScope.get();
 			const stat: IResourceStat = isFolder(element)
 				? { resource: element.uri, isDirectory: true }
-				: { resource: model && scope ? getBranchChangeDragResource(element, scope, model.root) : element.uri };
+				: { resource: scope ? getBranchChangeDragResource(element.change, scope, element.model.root) : element.change.uri };
 			if (!seen.has(stat.resource.toString())) {
 				seen.add(stat.resource.toString());
 				result.push(stat);
@@ -358,7 +514,14 @@ class BranchChangesDragAndDrop implements ITreeDragAndDrop<BranchChangesTreeElem
 	dispose(): void { }
 }
 
-/** The Changes view of Branch Changes: the files changed on the current branch, or in the selected commits. */
+/** The view state of the tree before commits were selected, to go back to when they no longer are. */
+interface ITreeSnapshot {
+	/** The identities of the collapsed rows. */
+	readonly collapsed: ReadonlySet<string>;
+	readonly scrollTop: number;
+}
+
+/** The Changes view of Branch Changes: the files changed on the current branches, or in the selected commits. */
 export class BranchChangesChangesViewPane extends ViewPane {
 
 	static readonly ID = BRANCH_CHANGES_CHANGES_VIEW_ID;
@@ -372,10 +535,16 @@ export class BranchChangesChangesViewPane extends ViewPane {
 	private tree!: WorkbenchCompressibleObjectTree<BranchChangesTreeElement>;
 	private lastLayout: { height: number; width: number } | undefined;
 
-	/** The model whose changes the tree shows. */
-	private model: BranchChangesModel | undefined;
 	private viewMode = ViewMode.List;
 	private showWelcome = false;
+
+	/** What the last render knows of its rows. */
+	private rendered: IRenderedTree = { folderFiles: new Map(), repositoryFiles: new Map(), expandedFolders: undefined };
+	/** The query the folders were last set to; a new one sets them again. */
+	private foldedQuery: IFileFilterQuery | undefined;
+	/** The model whose selected commits the tree shows. */
+	private renderedSelection: BranchChangesModel | undefined;
+	private selectionSnapshot: ITreeSnapshot | undefined;
 
 	constructor(
 		options: IViewletViewOptions,
@@ -391,6 +560,7 @@ export class BranchChangesChangesViewPane extends ViewPane {
 		@IBranchChangesService private readonly branchChangesService: IBranchChangesService,
 		@IEditorService private readonly editorService: IEditorService,
 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
+		@ICommandService private readonly commandService: ICommandService,
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 
@@ -427,9 +597,9 @@ export class BranchChangesChangesViewPane extends ViewPane {
 			this.tree.domFocus();
 		}));
 
-		// The welcome content explains a repository the view cannot show changes of
+		// The welcome content explains why no repository can be shown
 		this._register(autorun(reader => {
-			const state = this.branchChangesService.activeModel.read(reader)?.state.read(reader);
+			const state = this.branchChangesService.state.read(reader);
 			const showWelcome = state === BranchChangesState.NoBase || state === BranchChangesState.NoHistory;
 			if (showWelcome !== this.showWelcome) {
 				this.showWelcome = showWelcome;
@@ -437,25 +607,49 @@ export class BranchChangesChangesViewPane extends ViewPane {
 			}
 		}));
 
-		// A model reads git only while a view that shows it is visible
+		// The models read git only while a view that shows them is visible
 		const bodyVisible = observableFromEvent(this, this.onDidChangeBodyVisibility, () => this.isBodyVisible());
 		this._register(autorun(reader => {
-			const model = this.branchChangesService.activeModel.read(reader);
-			if (!model) {
-				this.model = undefined;
-				this.tree.setChildren(null);
-				this.messageElement.classList.add('hidden');
-				this.updateTitle(this.baseTitle);
-				this.updateTitleDescription(undefined);
-				return;
+			if (bodyVisible.read(reader)) {
+				for (const model of this.branchChangesService.shownModels.read(reader)) {
+					reader.store.add(model.acquire());
+				}
 			}
-			if (!bodyVisible.read(reader)) {
-				return;
-			}
+		}));
 
-			this.model = model;
-			reader.store.add(model.acquire());
-			this.bindModel(model, reader.store);
+		this._register(autorun(reader => {
+			if (bodyVisible.read(reader)) {
+				this.renderChanges(reader);
+			}
+		}));
+
+		// Rows keep their identity when only the state of their uncommitted changes, the scope or the branch changes
+		let renderedStates = false;
+		this._register(autorun(reader => {
+			for (const model of this.branchChangesService.visibleModels.read(reader)) {
+				model.workingTreeStates.read(reader);
+				model.changesScope.read(reader);
+				model.head.read(reader);
+				model.base.read(reader);
+			}
+			if (renderedStates) {
+				this.rerenderRows();
+			}
+			renderedStates = true;
+		}));
+
+		this._register(autorun(reader => {
+			const sections = this.branchChangesService.sections.read(reader);
+			const count = sections.reduce((total, section) => total + section.changes.length, 0);
+			this.updateTitle(count ? localize('branchChanges.changesTitle', "Changes ({0})", count) : this.baseTitle);
+			this.updateTitleDescription(this.describeShownChanges(reader));
+		}));
+
+		this._register(autorun(reader => {
+			if (this.branchChangesService.visibleModels.read(reader).some(model => model.isLoading.read(reader))) {
+				const progress = this.getProgressIndicator().show(true, 100);
+				reader.store.add(toDisposable(() => progress.done()));
+			}
 		}));
 
 		this._register(this.themeService.onDidFileIconThemeChange(() => this.updateIndentStyles()));
@@ -465,18 +659,23 @@ export class BranchChangesChangesViewPane extends ViewPane {
 	private createTree(container: HTMLElement): void {
 		const labels = this._register(this.instantiationService.createInstance(ResourceLabels, { onDidChangeVisibility: this.onDidChangeBodyVisibility }));
 		const compressionEnabled = observableConfigValue('scm.compactFolders', true, this.configurationService);
-		const identityProvider = new BranchChangesIdentityProvider();
 		const states: IWorkingTreeStateProvider = {
 			getState: element => {
-				const workingTreeStates = this.model?.workingTreeStates.get();
-				if (!workingTreeStates) {
-					return undefined;
+				const combine = (files: readonly IBranchChangeItem[] | undefined) => combineWorkingTreeStates(Iterable.map(files ?? [], file => file.model.workingTreeStates.get().get(file.change.uri)));
+				if (element instanceof RepositoryElement) {
+					return combine(this.rendered.repositoryFiles.get(element.model.root.toString()));
 				}
-				return isFolder(element)
-					? combineWorkingTreeStates(Iterable.map(getFolderFiles(element), file => workingTreeStates.get(file.uri)))
-					: workingTreeStates.get(element.uri);
+				if (isFolder(element)) {
+					return combine(this.rendered.folderFiles.get(identityProvider.getId(element)));
+				}
+				return element.model.workingTreeStates.get().get(element.change.uri);
 			},
-			isWholeBranch: () => this.model?.changesScope.get()?.kind === 'all',
+			isWholeBranch: element => !(element instanceof RepositoryElement) && getElementModel(element).changesScope.get()?.kind === 'all',
+		};
+		const repositories: IRepositoryRowProvider = {
+			getName: model => this.branchChangesService.getRepositoryName(model, undefined),
+			getDescription: element => this.describeRepository(element),
+			getCount: model => this.rendered.repositoryFiles.get(model.root.toString())?.length ?? 0,
 		};
 
 		this.tree = this._register(this.instantiationService.createInstance(
@@ -484,18 +683,21 @@ export class BranchChangesChangesViewPane extends ViewPane {
 			'BranchChangesChangesTree',
 			container,
 			new BranchChangesDelegate(),
-			[this.instantiationService.createInstance(BranchChangesRenderer, () => this.viewMode, labels, states)],
+			[
+				this.instantiationService.createInstance(BranchChangesRenderer, () => this.viewMode, labels, states),
+				this.instantiationService.createInstance(RepositoryRenderer, repositories, states),
+			],
 			{
 				horizontalScrolling: false,
 				setRowLineHeight: false,
 				transformOptimization: false,
-				dnd: new BranchChangesDragAndDrop(() => this.model, this.instantiationService),
+				dnd: new BranchChangesDragAndDrop(this.instantiationService),
 				identityProvider,
-				keyboardNavigationLabelProvider: this.instantiationService.createInstance(BranchChangesKeyboardNavigationLabelProvider, () => this.viewMode),
+				keyboardNavigationLabelProvider: this.instantiationService.createInstance(BranchChangesKeyboardNavigationLabelProvider, () => this.viewMode, repositories.getName),
 				overrideStyles: this.getLocationBasedColors().listOverrideStyles,
 				compressionEnabled: compressionEnabled.get(),
-				accessibilityProvider: this.instantiationService.createInstance(BranchChangesAccessibilityProvider, states),
-				expandOnlyOnTwistieClick: element => !isFolder(element) || this.configurationService.getValue<string>('workbench.tree.expandMode') === 'doubleClick',
+				accessibilityProvider: this.instantiationService.createInstance(BranchChangesAccessibilityProvider, states, repositories),
+				expandOnlyOnTwistieClick: element => isFile(element) || this.configurationService.getValue<string>('workbench.tree.expandMode') === 'doubleClick',
 			}
 		));
 
@@ -504,69 +706,141 @@ export class BranchChangesChangesViewPane extends ViewPane {
 		this._register(autorun(reader => this.tree.updateOptions({ compressionEnabled: compressionEnabled.read(reader) })));
 	}
 
-	/** Shows the changes of `model` until `store` is disposed. */
-	private bindModel(model: BranchChangesModel, store: DisposableStore): void {
-		// The changes the file filter lets through
-		const shownChanges = derived(reader => this.filterChanges(model, model.changes.read(reader), this.filterWidget.query.read(reader)));
+	/** Shows the changes of the visible repositories, once each of them has read the changes of what it shows. */
+	private renderChanges(reader: IReader): void {
+		const models = this.branchChangesService.visibleModels.read(reader);
+		// Changes are read after a new selection, starting once the selection is set: render once they are read, so that
+		// going into and out of a selection is one update of the tree each
+		if (models.some(model => {
+			const scope = model.scope.read(reader);
+			return !!scope && !structuralEquals(scope, model.changesScope.read(reader));
+		})) {
+			return;
+		}
 
-		// The query the folders were last set to; a new one sets them again
-		let foldedQuery: IFileFilterQuery | undefined;
-		store.add(autorun(reader => {
-			const changes = shownChanges.read(reader);
-			const query = this.filterWidget.query.read(reader);
-			const viewMode = this.branchChangesService.viewMode.read(reader);
-			const viewModeChanged = viewMode !== this.viewMode;
-			this.viewMode = viewMode;
+		const sections = this.branchChangesService.sections.read(reader);
+		const query = this.filterWidget.query.read(reader);
+		const viewMode = this.branchChangesService.viewMode.read(reader);
+		const showRepositories = this.branchChangesService.showsRepositories.read(reader);
+		const selection = this.branchChangesService.selectionModel.read(reader);
+		const viewModeChanged = viewMode !== this.viewMode;
+		this.viewMode = viewMode;
 
-			const reset = query !== foldedQuery;
-			foldedQuery = query;
-			const getFolderState = (tree: ResourceTree<IBranchChange, void>): IFolderState => ({
-				expanded: query && getFileFilterExpandedFolders(query, [tree.root], {
-					getChildFolders: folder => Iterable.filter(folder.children, child => !child.element),
-					getPath: folder => getFileFilterPath(folder.uri, this.workspaceContextService.getWorkspaceFolder(folder.uri)?.uri, model.root),
-				}),
-				reset,
-			});
+		const reset = query !== this.foldedQuery;
+		this.foldedQuery = query;
 
-			// Rows that keep their identity keep their state, the rest is rendered again
-			this.tree.setChildren(null, toTreeElements(changes, viewMode, model.root, getFolderState), { diffIdentityProvider: new BranchChangesIdentityProvider() });
-			if (viewModeChanged) {
-				this.tree.rerender();
-				this.updateIndentStyles();
+		const shownSections = sections.map((section): IShownSection => ({
+			model: section.model,
+			items: this.filterChanges(section.model, section.changes, query).map(change => ({ change, model: section.model })),
+			noBase: section.model.state.read(reader) === BranchChangesState.NoBase,
+		}));
+
+		const rendered: IRenderedTree = { folderFiles: new Map(), repositoryFiles: new Map(), expandedFolders: query ? new Set() : undefined };
+		const getFolderState = (model: BranchChangesModel) => (tree: ResourceTree<IBranchChangeItem, BranchChangesModel>): IFolderState => ({
+			expanded: query && getFileFilterExpandedFolders(query, [tree.root], {
+				getChildFolders: folder => Iterable.filter(folder.children, child => !child.element),
+				getPath: folder => getFileFilterPath(folder.uri, this.workspaceContextService.getWorkspaceFolder(folder.uri)?.uri, model.root),
+			}),
+			reset,
+		});
+
+		let elements: ICompressedTreeElement<BranchChangesTreeElement>[];
+		if (showRepositories) {
+			elements = [];
+			for (const section of shownSections) {
+				if (section.items.length) {
+					elements.push({
+						element: new RepositoryElement(section.model, false),
+						children: toChangeElements(section, viewMode, rendered, getFolderState(section.model)),
+						collapsed: reset ? ObjectTreeElementCollapseState.Expanded : ObjectTreeElementCollapseState.PreserveOrExpanded,
+						incompressible: true,
+					});
+				} else if (section.noBase && !query) {
+					rendered.repositoryFiles.set(section.model.root.toString(), []);
+					elements.push({ element: new RepositoryElement(section.model, true), incompressible: true });
+				}
 			}
-		}));
+		} else {
+			elements = shownSections.flatMap(section => toChangeElements(section, viewMode, rendered, getFolderState(section.model)));
+		}
 
-		// Rows keep their identity when only the state of their uncommitted changes or the scope changes
-		let renderedStates = false;
-		store.add(autorun(reader => {
-			model.workingTreeStates.read(reader);
-			model.changesScope.read(reader);
-			if (renderedStates) {
-				this.rerenderRows();
+		// Going into a selection of commits, the tree remembers its state to go back to
+		if (selection && !this.renderedSelection) {
+			this.selectionSnapshot = this.captureTreeState();
+		}
+		const snapshot = !selection && this.renderedSelection ? this.selectionSnapshot : undefined;
+		if (!selection) {
+			this.selectionSnapshot = undefined;
+		}
+		this.renderedSelection = selection;
+
+		this.rendered = rendered;
+		// Rows that keep their identity keep their state, the rest is rendered again
+		this.tree.setChildren(null, elements, { diffIdentityProvider: identityProvider });
+
+		// The tree keeps the folding of the rows it keeps: set it to the remembered state, or to that of a new query
+		if (snapshot) {
+			this.setCollapsed(id => snapshot.collapsed.has(id));
+			this.tree.scrollTop = snapshot.scrollTop;
+		} else if (reset) {
+			this.setCollapsed((id, element) => isFolder(element) && !!rendered.expandedFolders && !rendered.expandedFolders.has(id));
+		}
+
+		// The rows the tree keeps tell their counts, dots and paths of this render
+		this.rerenderRows();
+		if (viewModeChanged) {
+			this.updateIndentStyles();
+		}
+
+		const isReady = models.some(model => model.state.read(reader) === BranchChangesState.Ready) && !models.some(model => model.isLoading.read(reader));
+		const message = !isReady || elements.length ? ''
+			: sections.every(section => section.changes.length === 0) ? localize('branchChanges.noChanges', "No changes")
+				: localize('branchChanges.noMatchingChanges', "No matching changes");
+		this.messageElement.textContent = message;
+		this.messageElement.classList.toggle('hidden', !message);
+	}
+
+	/** The identities of the collapsed rows and the scroll position. */
+	private captureTreeState(): ITreeSnapshot {
+		const collapsed = new Set<string>();
+		this.visitNodes(node => {
+			if (node.collapsible && node.collapsed) {
+				collapsed.add(identityProvider.getId(node.element));
 			}
-			renderedStates = true;
-		}));
+		});
+		return { collapsed, scrollTop: this.tree.scrollTop };
+	}
 
-		store.add(autorun(reader => {
-			const count = model.changes.read(reader).length;
-			this.updateTitle(count ? localize('branchChanges.changesTitle', "Changes ({0})", count) : this.baseTitle);
-			this.updateTitleDescription(this.describeScope(model.changesScope.read(reader), model.base.read(reader)?.name));
-		}));
-
-		store.add(autorun(reader => {
-			const isReady = model.state.read(reader) === BranchChangesState.Ready && !model.isLoading.read(reader);
-			const message = !isReady ? '' : model.changes.read(reader).length === 0 ? localize('branchChanges.noChanges', "No changes")
-				: shownChanges.read(reader).length === 0 ? localize('branchChanges.noMatchingChanges', "No matching changes") : '';
-			this.messageElement.textContent = message;
-			this.messageElement.classList.toggle('hidden', !message);
-		}));
-
-		store.add(autorun(reader => {
-			if (model.isLoading.read(reader)) {
-				const progress = this.getProgressIndicator().show(true, 100);
-				reader.store.add(toDisposable(() => progress.done()));
+	/** Collapses the rows `isCollapsed` tells to, and expands the others. */
+	private setCollapsed(isCollapsed: (id: string, element: BranchChangesTreeElement) => boolean): void {
+		const nodes: ITreeNode<BranchChangesTreeElement, void>[] = [];
+		this.visitNodes(node => nodes.push(node));
+		for (const node of nodes) {
+			if (!node.collapsible) {
+				continue;
 			}
-		}));
+			const collapsed = isCollapsed(identityProvider.getId(node.element), node.element);
+			if (collapsed !== node.collapsed) {
+				if (collapsed) {
+					this.tree.collapse(node.element);
+				} else {
+					this.tree.expand(node.element);
+				}
+			}
+		}
+	}
+
+	/** Visits every row of the tree, collapsed or not; a row of compressed folders is that of its last folder. */
+	private visitNodes(visit: (node: ITreeNode<BranchChangesTreeElement, void>) => void): void {
+		const walk = (node: ITreeNode<BranchChangesTreeElement | null, void>) => {
+			for (const child of node.children) {
+				if (child.element) {
+					visit(child as ITreeNode<BranchChangesTreeElement, void>);
+				}
+				walk(child);
+			}
+		};
+		walk(this.tree.getNode());
 	}
 
 	/**
@@ -574,15 +848,7 @@ export class BranchChangesChangesViewPane extends ViewPane {
 	 * dynamic row heights.
 	 */
 	private rerenderRows(): void {
-		const visit = (node: ITreeNode<BranchChangesTreeElement | null, void>) => {
-			for (const child of node.children) {
-				if (child.element) {
-					this.tree.rerender(child.element);
-				}
-				visit(child);
-			}
-		};
-		visit(this.tree.getNode());
+		this.visitNodes(node => this.tree.rerender(node.element));
 	}
 
 	/** The changes whose path, or path before a rename, matches the file filter. */
@@ -593,6 +859,34 @@ export class BranchChangesChangesViewPane extends ViewPane {
 
 		const matches = (uri: URI) => matchesFileFilter(query, getFileFilterPath(uri, this.workspaceContextService.getWorkspaceFolder(uri)?.uri, model.root));
 		return changes.filter(change => matches(change.uri) || (!!change.originalUri && matches(change.originalUri)));
+	}
+
+	/** The description of the title: the selected commits, the base of the one shown repository, or how many are shown. */
+	private describeShownChanges(reader: IReader): string | undefined {
+		const selection = this.branchChangesService.selectionModel.read(reader);
+		if (selection) {
+			return this.describeScope(selection.changesScope.read(reader), undefined);
+		}
+		const models = this.branchChangesService.shownModels.read(reader);
+		if (models.length === 1) {
+			return this.describeScope(models[0].changesScope.read(reader), models[0].base.read(reader)?.name);
+		}
+		return models.length > 1 ? localize('branchChanges.changesDescription.repositories', "{0} repositories", models.length) : undefined;
+	}
+
+	/** The description of the row of a repository: its branch and base, or its selected commits. */
+	private describeRepository(element: RepositoryElement): string | undefined {
+		const model = element.model;
+		if (element.empty) {
+			return localize('branchChanges.repository.noBase', "No base");
+		}
+		const scope = model.changesScope.get();
+		if (scope?.kind === 'commits') {
+			return this.describeScope(scope, undefined);
+		}
+		const head = model.head.get()?.name;
+		const base = model.base.get()?.name;
+		return head && base ? localize('branchChanges.repository.branch', "{0} \u00b7 vs {1}", head, base) : base && this.describeScope(scope, base);
 	}
 
 	private describeScope(scope: BranchChangesScope | undefined, baseName: string | undefined): string | undefined {
@@ -610,33 +904,48 @@ export class BranchChangesChangesViewPane extends ViewPane {
 
 	private async open(e: IOpenEvent<BranchChangesTreeElement | undefined>): Promise<void> {
 		const element = e.element;
-		if (!this.model || !element || isFolder(element)) {
+		if (!element || !isFile(element)) {
 			return;
 		}
 
-		await openBranchChange(this.editorService, this.model, element, { ...e.editorOptions, sideBySide: e.sideBySide });
+		await openBranchChange(this.editorService, element.model, element.change, { ...e.editorOptions, sideBySide: e.sideBySide });
 	}
 
 	private onContextMenu(e: ITreeContextMenuEvent<BranchChangesTreeElement | null>): void {
-		const model = this.model;
 		const element = e.element;
-		if (!model || !element || isFolder(element)) {
+		if (!element || isFolder(element)) {
 			return;
 		}
 
-		const actions = [
-			toAction({
+		const actions: IAction[] = [];
+		if (element instanceof RepositoryElement) {
+			const model = element.model;
+			if (!element.empty) {
+				actions.push(toAction({
+					id: 'vsade.branchChanges.openRepositoryChanges',
+					label: localize('branchChanges.openChange', "Open Changes"),
+					run: () => openRepositoryBranchChanges(this.editorService, model),
+				}));
+			}
+			actions.push(toAction({
+				id: 'vsade.branchChanges.pickRepositoryBase',
+				label: localize('branchChanges.pickRepositoryBase', "Choose Base..."),
+				run: () => this.commandService.executeCommand(BranchChangesCommandId.PickBase, model.root),
+			}));
+		} else {
+			const { change, model } = element;
+			actions.push(toAction({
 				id: 'vsade.branchChanges.openChange',
 				label: localize('branchChanges.openChange', "Open Changes"),
-				run: () => openBranchChange(this.editorService, model, element),
-			}),
-		];
-		if (hasModifiedSide(element)) {
-			actions.push(toAction({
-				id: 'vsade.branchChanges.openFile',
-				label: localize('branchChanges.openFile', "Open File"),
-				run: () => this.editorService.openEditor({ resource: element.uri }),
+				run: () => openBranchChange(this.editorService, model, change),
 			}));
+			if (hasModifiedSide(change)) {
+				actions.push(toAction({
+					id: 'vsade.branchChanges.openFile',
+					label: localize('branchChanges.openFile', "Open File"),
+					run: () => this.editorService.openEditor({ resource: change.uri }),
+				}));
+			}
 		}
 
 		this.contextMenuService.showContextMenu({

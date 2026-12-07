@@ -41,8 +41,86 @@ export const enum BranchChangesStorageKey {
 	BaseOverrides = 'vsade.branchChanges.baseOverrides',
 	/** {@link ViewMode} of the Changes view, workspace scope. */
 	ViewMode = 'vsade.branchChanges.viewMode',
-	/** Root URI of the repository picked for the view, workspace scope; absent to follow Source Control. */
+	/** The {@link BranchChangesTarget} of the view, workspace scope: absent for all repositories, `auto`, or the root URI of the picked repository. */
 	Repository = 'vsade.branchChanges.repository',
+}
+
+/**
+ * What the view shows: every git repository of Source Control (`all`), the active one (`auto`), or
+ * the repository whose root URI (as a string) is `root`.
+ */
+export type BranchChangesTarget =
+	| { readonly kind: 'all' }
+	| { readonly kind: 'auto' }
+	| { readonly kind: 'repository'; readonly root: string };
+
+const AUTO_TARGET = 'auto';
+
+/** The target stored under {@link BranchChangesStorageKey.Repository}; all repositories when nothing is stored. */
+export function parseBranchChangesTarget(stored: string | undefined): BranchChangesTarget {
+	if (!stored) {
+		return { kind: 'all' };
+	}
+	return stored === AUTO_TARGET ? { kind: 'auto' } : { kind: 'repository', root: stored };
+}
+
+/** The value to store for `target`; undefined to remove the key (all repositories, the default). */
+export function serializeBranchChangesTarget(target: BranchChangesTarget): string | undefined {
+	switch (target.kind) {
+		case 'all': return undefined;
+		case 'auto': return AUTO_TARGET;
+		case 'repository': return target.root;
+	}
+}
+
+/** The states of the models of several repositories, in the order one of them makes the view show. */
+const STATE_PRIORITY = ['ready', 'loading', 'noBase', 'noHistory'];
+
+/**
+ * The state of the view from those of the repositories it shows: ready when one of them is, else
+ * loading when one is, else why none can be shown; `none` without repositories.
+ */
+export function combineBranchChangesStates(states: readonly string[]): string {
+	return STATE_PRIORITY.find(state => states.includes(state)) ?? 'none';
+}
+
+/**
+ * Merges lists that are each sorted newest first into one, newest first: at each step the newest of
+ * the heads of the lists, so each list keeps its own order even where its times are not sorted (a
+ * rebased commit can be older than its parent). Ties go to the earlier list.
+ */
+export function mergeBranchCommits<T>(lists: readonly (readonly T[])[], getTimestamp: (item: T) => number | undefined): T[] {
+	const result: T[] = [];
+	const positions = lists.map(() => 0);
+	for (; ;) {
+		let next = -1;
+		let nextTime = -Infinity;
+		lists.forEach((list, index) => {
+			if (positions[index] < list.length) {
+				const time = getTimestamp(list[positions[index]]) ?? -Infinity;
+				if (next === -1 || time > nextTime) {
+					next = index;
+					nextTime = time;
+				}
+			}
+		});
+		if (next === -1) {
+			return result;
+		}
+		result.push(lists[next][positions[next]++]);
+	}
+}
+
+/**
+ * The changes without those of the folders at `roots`: the commits of a submodule show up in its
+ * superproject as a change of the submodule's folder (a gitlink), which is no file to diff or search.
+ */
+export function withoutRepositoryRoots<T extends IBranchChange>(changes: readonly T[], roots: Iterable<URI>): readonly T[] {
+	const excluded = new ResourceMap<true>();
+	for (const root of roots) {
+		excluded.set(root, true);
+	}
+	return excluded.size && changes.some(change => excluded.has(change.uri)) ? changes.filter(change => !excluded.has(change.uri)) : changes;
 }
 
 export const BranchChangesContextKeys = {
@@ -424,14 +502,26 @@ export function getBranchChangesMultiDiffSource(root: URI): URI {
 	return URI.from({ scheme: BRANCH_CHANGES_MULTI_DIFF_SCHEME, path: root.path, query: JSON.stringify({ root: root.toString() }) });
 }
 
-/** The repository root of a source created by {@link getBranchChangesMultiDiffSource}. */
-export function parseBranchChangesMultiDiffSource(source: URI): URI | undefined {
+/** The source of the multi-file diff editor of the changes the view shows, of every shown repository. */
+export function getBranchChangesViewMultiDiffSource(): URI {
+	return URI.from({ scheme: BRANCH_CHANGES_MULTI_DIFF_SCHEME, path: '/', query: JSON.stringify({ view: true }) });
+}
+
+/** What a source created by {@link getBranchChangesMultiDiffSource} or {@link getBranchChangesViewMultiDiffSource} shows. */
+export type BranchChangesMultiDiffSource =
+	| { readonly kind: 'repository'; readonly root: URI }
+	| { readonly kind: 'view' };
+
+export function parseBranchChangesMultiDiffSource(source: URI): BranchChangesMultiDiffSource | undefined {
 	if (source.scheme !== BRANCH_CHANGES_MULTI_DIFF_SCHEME) {
 		return undefined;
 	}
 	try {
-		const { root } = JSON.parse(source.query) as { root?: unknown };
-		return typeof root === 'string' ? URI.parse(root) : undefined;
+		const { root, view } = JSON.parse(source.query) as { root?: unknown; view?: unknown };
+		if (view === true) {
+			return { kind: 'view' };
+		}
+		return typeof root === 'string' ? { kind: 'repository', root: URI.parse(root) } : undefined;
 	} catch {
 		return undefined;
 	}

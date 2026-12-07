@@ -8,7 +8,7 @@ import { structuralEquals } from '../../../../../base/common/equals.js';
 import { onUnexpectedError } from '../../../../../base/common/errors.js';
 import { LRUCache } from '../../../../../base/common/map.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { autorun, derivedOpts, IObservable, observableFromEvent, observableValue, transaction, waitForState } from '../../../../../base/common/observable.js';
+import { autorun, derivedOpts, IObservable, ITransaction, observableFromEvent, observableValue, transaction, waitForState } from '../../../../../base/common/observable.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { ISCMHistoryItem, ISCMHistoryItemRef, ISCMHistoryProvider } from '../../../scm/common/history.js';
@@ -218,9 +218,9 @@ export class BranchChangesModel extends Disposable {
 	 * Shows the changes of the range of commits that spans `ids`, or of the whole branch when
 	 * `ids` is empty. Returns the selected range.
 	 */
-	selectCommits(ids: readonly string[]): IBranchCommitSelection | undefined {
+	selectCommits(ids: readonly string[], tx?: ITransaction): IBranchCommitSelection | undefined {
 		const selection = resolveCommitSelection(this._commits.get(), ids);
-		this._selection.set(selection, undefined);
+		this._selection.set(selection, tx);
 		return selection;
 	}
 
