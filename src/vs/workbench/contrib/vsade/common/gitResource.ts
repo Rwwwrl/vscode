@@ -88,3 +88,11 @@ export function toGitResource(file: URI, ref: string, context?: IGitResourceCont
 	const query: { path: string; ref: string; vsade?: IGitResourceContext } = context ? { path: file.fsPath, ref, vsade: context } : { path: file.fsPath, ref };
 	return file.with({ scheme: Schemas.git, query: JSON.stringify(query) });
 }
+
+/**
+ * Whether `resource` is the original side of a diff of all the changes of a branch, which the
+ * Branch Changes view opens from the file at the merge base of the branch to the working tree file.
+ */
+export function isBranchChangesBaseResource(resource: URI): boolean {
+	return parseGitResource(resource)?.context?.kind === 'base';
+}

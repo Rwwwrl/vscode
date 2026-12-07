@@ -7,7 +7,7 @@ import assert from 'assert';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { ISCMHistoryItem } from '../../../../scm/common/history.js';
-import { BranchChangesScope, BranchChangeStatus, describeBranchChangesScope, getBranchChangeDiffResources, getBranchChangeDragResource, getBranchChangeResources, getBranchChangesMultiDiffSource, getBranchCommits, getEmptyTreeId, IBranchChange, parseBranchChangesMultiDiffSource, resolveBranchChangesBase, resolveBranchChangesRepository, resolveCommitSelection, toBranchChanges, toRefName } from '../../../common/branchChanges/branchChanges.js';
+import { BranchChangesScope, BranchChangeStatus, BranchChangeWorkingTreeState, combineWorkingTreeStates, describeBranchChangesScope, getBranchChangeDiffResources, getBranchChangeDragResource, getBranchChangeResources, getBranchChangesMultiDiffSource, getBranchCommits, getEmptyTreeId, IBranchChange, parseBranchChangesMultiDiffSource, resolveBranchChangesBase, resolveBranchChangesRepository, resolveCommitSelection, toBranchChanges, toRefName, getWorkingTreeStates, toWorkingTreeStates } from '../../../common/branchChanges/branchChanges.js';
 import { parseGitResource } from '../../../common/gitResource.js';
 
 function item(id: string, ...parentIds: string[]): ISCMHistoryItem {
@@ -33,6 +33,35 @@ function describe(resource: URI | undefined): string | undefined {
 suite('Branch changes', () => {
 
 	ensureNoDisposablesAreLeakedInTestSuite();
+
+	test('tells where the uncommitted changes of files and folders stand', () => {
+		const uri = (path: string) => URI.file(`/repo/${path}`);
+		const states = toWorkingTreeStates([uri('staged.ts'), uri('both.ts')], [uri('both.ts'), uri('unstaged.ts')]);
+		assert.deepStrictEqual({
+			files: [...states].map(([file, state]) => `${state} ${file.path}`),
+			committedOnly: states.get(uri('committed.ts')),
+			fromGroups: [...getWorkingTreeStates([
+				{ id: 'index', resources: [{ sourceUri: uri('staged.ts') }, { sourceUri: uri('both.ts') }] },
+				{ id: 'workingTree', resources: [{ sourceUri: uri('both.ts') }] },
+				{ id: 'untracked', resources: [{ sourceUri: uri('new.ts') }] },
+				{ id: 'merge', resources: [{ sourceUri: uri('conflict.ts') }] },
+				{ id: 'other', resources: [{ sourceUri: uri('other.ts') }] },
+			])].map(([file, state]) => `${state} ${file.path}`),
+			folders: {
+				empty: combineWorkingTreeStates([]),
+				committedOnly: combineWorkingTreeStates([undefined, undefined]),
+				staged: combineWorkingTreeStates([BranchChangeWorkingTreeState.Staged, undefined, BranchChangeWorkingTreeState.Staged]),
+				unstaged: combineWorkingTreeStates([BranchChangeWorkingTreeState.Unstaged, undefined]),
+				mixed: combineWorkingTreeStates([BranchChangeWorkingTreeState.Staged, BranchChangeWorkingTreeState.Unstaged]),
+				partial: combineWorkingTreeStates([BranchChangeWorkingTreeState.Staged, BranchChangeWorkingTreeState.PartiallyStaged]),
+			},
+		}, {
+			files: ['staged /repo/staged.ts', 'partiallyStaged /repo/both.ts', 'unstaged /repo/unstaged.ts'],
+			committedOnly: undefined,
+			fromGroups: ['staged /repo/staged.ts', 'partiallyStaged /repo/both.ts', 'unstaged /repo/new.ts', 'unstaged /repo/conflict.ts'],
+			folders: { empty: undefined, committedOnly: undefined, staged: BranchChangeWorkingTreeState.Staged, unstaged: BranchChangeWorkingTreeState.Unstaged, mixed: BranchChangeWorkingTreeState.PartiallyStaged, partial: BranchChangeWorkingTreeState.PartiallyStaged },
+		});
+	});
 
 	test('resolves the base the branch is compared with', () => {
 		const detected = { id: 'refs/remotes/origin/main', name: 'origin/main' };

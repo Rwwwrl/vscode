@@ -48,7 +48,7 @@ import { IEditorService } from '../../../../services/editor/common/editorService
 import { ViewMode } from '../../../scm/common/scm.js';
 import { getFileFilterExpandedFolders, getFileFilterPath, IFileFilterQuery, matchesFileFilter } from '../../common/fileFilter/fileFilter.js';
 import { FileFilterWidget } from '../fileFilter/fileFilterWidget.js';
-import { BRANCH_CHANGES_CHANGES_VIEW_ID, BranchChangesCommandId, BranchChangesScope, describeBranchChangesScope, getBranchChangeDragResource, hasModifiedSide, IBranchChange } from '../../common/branchChanges/branchChanges.js';
+import { BRANCH_CHANGES_CHANGES_VIEW_ID, BranchChangesCommandId, BranchChangesScope, BranchChangeWorkingTreeState, combineWorkingTreeStates, describeBranchChangesScope, getBranchChangeDragResource, hasModifiedSide, IBranchChange } from '../../common/branchChanges/branchChanges.js';
 import { toBranchChangeLabelResource } from './branchChangesDecorations.js';
 import { BranchChangesModel, BranchChangesState } from './branchChangesModel.js';
 import { openBranchChange } from './branchChangesOpen.js';
@@ -161,9 +161,38 @@ class BranchChangesKeyboardNavigationLabelProvider implements ICompressibleKeybo
 	}
 }
 
+/** Where the uncommitted changes of the files of the shown changes stand, and whether they are those of the whole branch. */
+interface IWorkingTreeStateProvider {
+	/** The state of a file, or of the files in a folder; undefined without uncommitted changes. */
+	getState(element: BranchChangesTreeElement): BranchChangeWorkingTreeState | undefined;
+	/** Whether the shown changes are those of the whole branch, where a file without uncommitted changes is dimmed. */
+	isWholeBranch(): boolean;
+}
+
+function describeWorkingTreeState(state: BranchChangeWorkingTreeState | undefined): string | undefined {
+	switch (state) {
+		case BranchChangeWorkingTreeState.Staged: return localize('branchChanges.state.staged', "All Uncommitted Changes Staged");
+		case BranchChangeWorkingTreeState.PartiallyStaged: return localize('branchChanges.state.partiallyStaged', "Partially Staged");
+		case BranchChangeWorkingTreeState.Unstaged: return localize('branchChanges.state.unstaged', "Unstaged Changes");
+		default: return undefined;
+	}
+}
+
+/** The files of a folder of the tree view, at any depth. */
+function* getFolderFiles(folder: IResourceNode<IBranchChange, void>): Iterable<IBranchChange> {
+	for (const child of folder.children) {
+		if (child.element) {
+			yield child.element;
+		} else {
+			yield* getFolderFiles(child);
+		}
+	}
+}
+
 class BranchChangesAccessibilityProvider implements IListAccessibilityProvider<BranchChangesTreeElement> {
 
 	constructor(
+		private readonly states: IWorkingTreeStateProvider,
 		@ILabelService private readonly labelService: ILabelService,
 		@IDecorationsService private readonly decorationsService: IDecorationsService,
 	) { }
@@ -182,6 +211,10 @@ class BranchChangesAccessibilityProvider implements IListAccessibilityProvider<B
 		if (status) {
 			result.push(status);
 		}
+		const state = describeWorkingTreeState(this.states.getState(element));
+		if (state) {
+			result.push(state);
+		}
 		const path = this.labelService.getUriLabel(dirname(element.uri), { relative: true, noPrefix: true });
 		if (path) {
 			result.push(path);
@@ -191,7 +224,12 @@ class BranchChangesAccessibilityProvider implements IListAccessibilityProvider<B
 }
 
 interface IBranchChangeTemplate {
+	readonly element: HTMLElement;
 	readonly label: IResourceLabel;
+	/** The dot that tells where the uncommitted changes stand. */
+	readonly state: HTMLElement;
+	stateDescription: string | undefined;
+	readonly disposables: DisposableStore;
 }
 
 class BranchChangesRenderer implements ICompressibleTreeRenderer<BranchChangesTreeElement, void, IBranchChangeTemplate> {
@@ -202,18 +240,34 @@ class BranchChangesRenderer implements ICompressibleTreeRenderer<BranchChangesTr
 	constructor(
 		private readonly viewMode: () => ViewMode,
 		private readonly labels: ResourceLabels,
+		private readonly states: IWorkingTreeStateProvider,
 		@ILabelService private readonly labelService: ILabelService,
+		@IHoverService private readonly hoverService: IHoverService,
 	) { }
 
 	renderTemplate(container: HTMLElement): IBranchChangeTemplate {
 		const element = append(container, $('.resource'));
 		const name = append(element, $('.name'));
-		return { label: this.labels.create(name, { supportHighlights: false }) };
+		const state = append(element, $('.vsade-branch-changes-state'));
+		const disposables = new DisposableStore();
+		const template: IBranchChangeTemplate = { element, label: this.labels.create(name, { supportHighlights: false }), state, stateDescription: undefined, disposables };
+		disposables.add(this.hoverService.setupDelayedHover(state, () => ({ content: template.stateDescription ?? '' })));
+		return template;
+	}
+
+	/** Shows where the uncommitted changes of `element` stand, and dims it when the whole branch is shown and it has none. */
+	private renderState(element: BranchChangesTreeElement, template: IBranchChangeTemplate): void {
+		const state = this.states.getState(element);
+		template.state.classList.toggle('staged', state === BranchChangeWorkingTreeState.Staged);
+		template.state.classList.toggle('unstaged', state === BranchChangeWorkingTreeState.Unstaged || state === BranchChangeWorkingTreeState.PartiallyStaged);
+		template.stateDescription = describeWorkingTreeState(state);
+		template.element.classList.toggle('committed', !state && this.states.isWholeBranch());
 	}
 
 	renderElement(node: ITreeNode<BranchChangesTreeElement, void>, index: number, template: IBranchChangeTemplate): void {
 		const element = node.element;
 		const hidePath = this.viewMode() === ViewMode.Tree;
+		this.renderState(element, template);
 
 		if (isFolder(element)) {
 			template.label.setFile(element.uri, { fileKind: FileKind.FOLDER, hidePath, fileDecorations: { colors: false, badges: true } });
@@ -230,6 +284,7 @@ class BranchChangesRenderer implements ICompressibleTreeRenderer<BranchChangesTr
 	renderCompressedElements(node: ITreeNode<ICompressedTreeNode<BranchChangesTreeElement>, void>, index: number, template: IBranchChangeTemplate): void {
 		const folders = node.element.elements as IResourceNode<IBranchChange, void>[];
 		const folder = folders[folders.length - 1];
+		this.renderState(folder, template);
 		template.label.setResource({ resource: folder.uri, name: folders.map(element => element.name) }, {
 			fileKind: FileKind.FOLDER,
 			fileDecorations: { colors: false, badges: true },
@@ -239,6 +294,7 @@ class BranchChangesRenderer implements ICompressibleTreeRenderer<BranchChangesTr
 
 	disposeTemplate(template: IBranchChangeTemplate): void {
 		template.label.dispose();
+		template.disposables.dispose();
 	}
 }
 
@@ -410,13 +466,25 @@ export class BranchChangesChangesViewPane extends ViewPane {
 		const labels = this._register(this.instantiationService.createInstance(ResourceLabels, { onDidChangeVisibility: this.onDidChangeBodyVisibility }));
 		const compressionEnabled = observableConfigValue('scm.compactFolders', true, this.configurationService);
 		const identityProvider = new BranchChangesIdentityProvider();
+		const states: IWorkingTreeStateProvider = {
+			getState: element => {
+				const workingTreeStates = this.model?.workingTreeStates.get();
+				if (!workingTreeStates) {
+					return undefined;
+				}
+				return isFolder(element)
+					? combineWorkingTreeStates(Iterable.map(getFolderFiles(element), file => workingTreeStates.get(file.uri)))
+					: workingTreeStates.get(element.uri);
+			},
+			isWholeBranch: () => this.model?.changesScope.get()?.kind === 'all',
+		};
 
 		this.tree = this._register(this.instantiationService.createInstance(
 			WorkbenchCompressibleObjectTree<BranchChangesTreeElement>,
 			'BranchChangesChangesTree',
 			container,
 			new BranchChangesDelegate(),
-			[this.instantiationService.createInstance(BranchChangesRenderer, () => this.viewMode, labels)],
+			[this.instantiationService.createInstance(BranchChangesRenderer, () => this.viewMode, labels, states)],
 			{
 				horizontalScrolling: false,
 				setRowLineHeight: false,
@@ -426,7 +494,7 @@ export class BranchChangesChangesViewPane extends ViewPane {
 				keyboardNavigationLabelProvider: this.instantiationService.createInstance(BranchChangesKeyboardNavigationLabelProvider, () => this.viewMode),
 				overrideStyles: this.getLocationBasedColors().listOverrideStyles,
 				compressionEnabled: compressionEnabled.get(),
-				accessibilityProvider: this.instantiationService.createInstance(BranchChangesAccessibilityProvider),
+				accessibilityProvider: this.instantiationService.createInstance(BranchChangesAccessibilityProvider, states),
 				expandOnlyOnTwistieClick: element => !isFolder(element) || this.configurationService.getValue<string>('workbench.tree.expandMode') === 'doubleClick',
 			}
 		));
@@ -468,6 +536,17 @@ export class BranchChangesChangesViewPane extends ViewPane {
 			}
 		}));
 
+		// Rows keep their identity when only the state of their uncommitted changes or the scope changes
+		let renderedStates = false;
+		store.add(autorun(reader => {
+			model.workingTreeStates.read(reader);
+			model.changesScope.read(reader);
+			if (renderedStates) {
+				this.rerenderRows();
+			}
+			renderedStates = true;
+		}));
+
 		store.add(autorun(reader => {
 			const count = model.changes.read(reader).length;
 			this.updateTitle(count ? localize('branchChanges.changesTitle', "Changes ({0})", count) : this.baseTitle);
@@ -488,6 +567,22 @@ export class BranchChangesChangesViewPane extends ViewPane {
 				reader.store.add(toDisposable(() => progress.done()));
 			}
 		}));
+	}
+
+	/**
+	 * Renders every row again, which `rerender()` without an element does only for lists with
+	 * dynamic row heights.
+	 */
+	private rerenderRows(): void {
+		const visit = (node: ITreeNode<BranchChangesTreeElement | null, void>) => {
+			for (const child of node.children) {
+				if (child.element) {
+					this.tree.rerender(child.element);
+				}
+				visit(child);
+			}
+		};
+		visit(this.tree.getNode());
 	}
 
 	/** The changes whose path, or path before a rename, matches the file filter. */

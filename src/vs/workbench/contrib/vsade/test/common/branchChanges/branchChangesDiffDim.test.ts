@@ -7,7 +7,7 @@ import assert from 'assert';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { LineRange } from '../../../../../../editor/common/core/ranges/lineRange.js';
 import { LineRangeMapping } from '../../../../../../editor/common/diff/rangeMapping.js';
-import { classifyBranchDiff } from '../../../common/branchChanges/branchChangesDiffDim.js';
+import { classifyBranchDiff, refineLineChanges } from '../../../common/branchChanges/branchChangesDiffDim.js';
 
 /** A change from the lines `[originalStart, originalEnd)` to the lines `[modifiedStart, modifiedEnd)`. */
 function change(originalStart: number, originalEnd: number, modifiedStart: number, modifiedEnd: number): LineRangeMapping {
@@ -15,8 +15,13 @@ function change(originalStart: number, originalEnd: number, modifiedStart: numbe
 }
 
 function classify(total: LineRangeMapping[], uncommitted: LineRangeMapping[]): { modified: string[]; original: string[] } {
-	const { modifiedBright, originalBright } = classifyBranchDiff(total, uncommitted);
+	const { modifiedBright, originalBright } = classifyBranchDiff(total, uncommitted, undefined);
 	return { modified: modifiedBright.map(range => range.toString()), original: originalBright.map(range => range.toString()) };
+}
+
+function classifyStaged(total: LineRangeMapping[], uncommitted: LineRangeMapping[], unstaged: LineRangeMapping[] | undefined): { modified: string[]; original: string[] } {
+	const { modifiedStaged, originalStaged } = classifyBranchDiff(total, uncommitted, unstaged);
+	return { modified: modifiedStaged.map(range => range.toString()), original: originalStaged.map(range => range.toString()) };
 }
 
 suite('Branch changes diff dim', () => {
@@ -106,5 +111,79 @@ suite('Branch changes diff dim', () => {
 			classify([change(3, 5, 3, 5)], [change(5, 7, 5, 7)]),
 			{ modified: [], original: [] },
 		);
+	});
+
+	suite('staged', () => {
+
+		test('nothing is staged when the unstaged changes are unknown or cover every uncommitted change', () => {
+			assert.deepStrictEqual({
+				unknown: classifyStaged([change(3, 6, 3, 8)], [change(3, 6, 3, 8)], undefined),
+				allUnstaged: classifyStaged([change(3, 6, 3, 8)], [change(3, 6, 3, 8)], [change(3, 6, 3, 8)]),
+				committedOnly: classifyStaged([change(3, 6, 3, 8)], [], []),
+			}, {
+				unknown: { modified: [], original: [] },
+				allUnstaged: { modified: [], original: [] },
+				committedOnly: { modified: [], original: [] },
+			});
+		});
+
+		test('every uncommitted change is staged when the index matches the working tree', () => {
+			assert.deepStrictEqual(
+				classifyStaged([change(3, 6, 3, 8), change(20, 20, 22, 25)], [change(5, 6, 5, 8), change(20, 20, 22, 25)], []),
+				{ modified: ['[5,8)', '[22,25)'], original: ['[3,6)'] },
+			);
+		});
+
+		test('staged and unstaged lines of one hunk are told apart on the modified side, the hunk is unstaged on the original side', () => {
+			assert.deepStrictEqual(
+				classifyStaged([change(3, 8, 3, 12)], [change(3, 8, 3, 12)], [change(6, 7, 6, 8)]),
+				{ modified: ['[3,6)', '[8,12)'], original: [] },
+			);
+		});
+
+		test('a staged deletion is staged on the original side unless an unstaged change touches it', () => {
+			assert.deepStrictEqual({
+				staged: classifyStaged([change(5, 8, 5, 5)], [change(5, 8, 5, 5)], []),
+				unstagedNextToIt: classifyStaged([change(5, 8, 5, 5)], [change(5, 8, 5, 5)], [change(4, 4, 4, 5)]),
+				unstagedAwayFromIt: classifyStaged([change(5, 8, 5, 5)], [change(5, 8, 5, 5)], [change(10, 11, 10, 11)]),
+			}, {
+				staged: { modified: [], original: ['[5,8)'] },
+				unstagedNextToIt: { modified: [], original: [] },
+				unstagedAwayFromIt: { modified: [], original: ['[5,8)'] },
+			});
+		});
+
+		test('a staged line edited again in the working tree is unstaged', () => {
+			assert.deepStrictEqual(
+				classifyStaged([change(10, 10, 10, 14)], [change(10, 10, 10, 14)], [change(11, 12, 11, 12)]),
+				{ modified: ['[10,11)', '[12,14)'], original: [] },
+			);
+		});
+	});
+
+	suite('refine', () => {
+
+		function refine(changes: LineRangeMapping[], original: string[], modified: string[]): string[] {
+			return refineLineChanges(changes, lineNumber => original[lineNumber - 1], lineNumber => modified[lineNumber - 1]).map(c => `${c.original.toString()}->${c.modified.toString()}`);
+		}
+
+		test('splits the lines a change keeps out of it', () => {
+			assert.deepStrictEqual({
+				// The index ends with `}`; the working tree adds methods after it, the diff joins the `}` into the change
+				keptAtTheStart: refine([change(3, 4, 3, 7)], ['a', 'b', '}'], ['a', 'b', '}', '', 'm', '}']),
+				keptAtTheEnd: refine([change(2, 3, 2, 5)], ['a', '}', 'z'], ['a', 'x', 'y', '}', 'z']),
+				keptInTheMiddle: refine([change(1, 4, 1, 4)], ['a', '}', 'b'], ['x', '}', 'y']),
+				allKept: refine([change(1, 2, 1, 2)], ['}'], ['}']),
+				pureInsertion: refine([change(2, 2, 2, 4)], ['a'], ['a', 'b', 'c']),
+				noCommonLine: refine([change(1, 2, 1, 3)], ['a'], ['b', 'c']),
+			}, {
+				keptAtTheStart: ['[4,4)->[4,7)'],
+				keptAtTheEnd: ['[2,2)->[2,4)'],
+				keptInTheMiddle: ['[1,2)->[1,2)', '[3,4)->[3,4)'],
+				allKept: [],
+				pureInsertion: ['[2,2)->[2,4)'],
+				noCommonLine: ['[1,2)->[1,3)'],
+			});
+		});
 	});
 });

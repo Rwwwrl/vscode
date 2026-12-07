@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { Emitter } from '../../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
-import { constObservable, IObservable, ISettableObservable, observableValue, waitForState } from '../../../../../../base/common/observable.js';
+import { autorun, constObservable, IObservable, ISettableObservable, observableValue, waitForState } from '../../../../../../base/common/observable.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { NullLogService } from '../../../../../../platform/log/common/log.js';
@@ -61,17 +61,26 @@ class TestGit implements IBranchChangesGit {
 	}
 }
 
+interface ITestGroup {
+	readonly id: string;
+	readonly resources: readonly { readonly sourceUri: URI }[];
+}
+
 suite('Branch changes model', () => {
 
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
 	function createModel(historyProvider: TestHistoryProvider, git: TestGit, disposables: DisposableStore) {
 		const onDidChangeResources = disposables.add(new Emitter<void>());
-		const repository = {
-			id: 'repo',
-			provider: { providerId: 'git', rootUri: root, historyProvider: constObservable(historyProvider), onDidChangeResources: onDidChangeResources.event },
-		} as unknown as ISCMRepository;
-		return disposables.add(new BranchChangesModel(repository, constObservable(undefined), constObservable(''), git, new NullLogService()));
+		const provider = { providerId: 'git', rootUri: root, historyProvider: constObservable(historyProvider), onDidChangeResources: onDidChangeResources.event, groups: [] as ITestGroup[] };
+		const repository = { id: 'repo', provider } as unknown as ISCMRepository;
+		const model = disposables.add(new BranchChangesModel(repository, constObservable(undefined), constObservable(''), git, new NullLogService()));
+		/** Sets the resource groups of Source Control, by group id, and reports the change as Source Control does. */
+		const setGroups = (groups: Record<string, string[]>) => {
+			provider.groups = Object.entries(groups).map(([id, paths]) => ({ id, resources: paths.map(path => ({ sourceUri: file(path) })) }));
+			onDidChangeResources.fire();
+		};
+		return { model, setGroups };
 	}
 
 	function snapshot(model: BranchChangesModel) {
@@ -91,7 +100,7 @@ suite('Branch changes model', () => {
 		const disposables = store.add(new DisposableStore());
 		const historyProvider = new TestHistoryProvider();
 		const git = new TestGit();
-		const model = createModel(historyProvider, git, disposables);
+		const { model } = createModel(historyProvider, git, disposables);
 
 		const before = [...historyProvider.calls, ...git.calls];
 		disposables.add(model.acquire());
@@ -114,7 +123,7 @@ suite('Branch changes model', () => {
 		const disposables = store.add(new DisposableStore());
 		const historyProvider = new TestHistoryProvider();
 		const git = new TestGit();
-		const model = createModel(historyProvider, git, disposables);
+		const { model } = createModel(historyProvider, git, disposables);
 		disposables.add(model.acquire());
 		await loaded(model, scope => scope?.kind === 'all');
 
@@ -136,7 +145,7 @@ suite('Branch changes model', () => {
 		const disposables = store.add(new DisposableStore());
 		const historyProvider = new TestHistoryProvider();
 		const git = new TestGit();
-		const model = createModel(historyProvider, git, disposables);
+		const { model } = createModel(historyProvider, git, disposables);
 		const paths = (changes: readonly { readonly uri: URI }[] | undefined) => changes?.map(change => change.uri.path);
 
 		// Not acquired: it reads the branch first
@@ -154,11 +163,34 @@ suite('Branch changes model', () => {
 		});
 	});
 
+	test('follows where the uncommitted changes of the files stand, whatever commits are selected', async () => {
+		const disposables = store.add(new DisposableStore());
+		const { model, setGroups } = createModel(new TestHistoryProvider(), new TestGit(), disposables);
+		const states = () => [...model.workingTreeStates.get()].map(([uri, state]) => `${state} ${uri.path}`);
+		disposables.add(autorun(reader => { model.workingTreeStates.read(reader); }));
+		disposables.add(model.acquire());
+		setGroups({ index: ['a.ts', 'b.ts'], workingTree: ['a.ts'], untracked: ['new.ts'], other: ['c.ts'] });
+		await loaded(model, scope => scope?.kind === 'all');
+		const all = states();
+
+		model.selectCommits(['c3']);
+		await loaded(model, scope => scope?.kind === 'commits');
+		const commits = states();
+
+		setGroups({ index: ['a.ts', 'new.ts'] });
+
+		assert.deepStrictEqual({ all, commits, updated: states() }, {
+			all: ['partiallyStaged /repo/a.ts', 'staged /repo/b.ts', 'unstaged /repo/new.ts'],
+			commits: ['partiallyStaged /repo/a.ts', 'staged /repo/b.ts', 'unstaged /repo/new.ts'],
+			updated: ['staged /repo/a.ts', 'staged /repo/new.ts'],
+		});
+	});
+
 	test('reads no changes of the whole branch without a base', async () => {
 		const disposables = store.add(new DisposableStore());
 		const historyProvider = new TestHistoryProvider();
 		historyProvider.historyItemBaseRef.set(undefined, undefined);
-		const model = createModel(historyProvider, new TestGit(), disposables);
+		const { model } = createModel(historyProvider, new TestGit(), disposables);
 
 		assert.deepStrictEqual({ changes: await model.readAllChanges(), state: model.state.get() }, { changes: undefined, state: BranchChangesState.NoBase });
 	});
@@ -168,7 +200,7 @@ suite('Branch changes model', () => {
 		const historyProvider = new TestHistoryProvider();
 		historyProvider.historyItemBaseRef.set(undefined, undefined);
 		const git = new TestGit();
-		const model = createModel(historyProvider, git, disposables);
+		const { model } = createModel(historyProvider, git, disposables);
 		disposables.add(model.acquire());
 		await waitForState(model.state, state => state === BranchChangesState.NoBase);
 

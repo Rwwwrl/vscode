@@ -68,3 +68,27 @@
 	font-size: var(--vscode-fontSize-label2);
 	font-weight: var(--vscode-fontWeight-semiBold);
 }
+
+/*
+ * The dot after the status letter tells where the uncommitted changes of a file (or of the files of
+ * a folder) stand; `branchChangesColors.ts` colors it. It keeps its place when hidden, so the
+ * letters stay in one column.
+ */
+.branch-changes-view .monaco-list-row .resource > .vsade-branch-changes-state {
+	flex-shrink: 0;
+	width: 6px;
+	height: 6px;
+	margin: auto 0 auto 2px;
+	border-radius: 50%;
+	visibility: hidden;
+}
+
+.branch-changes-view .monaco-list-row .resource > .vsade-branch-changes-state.staged,
+.branch-changes-view .monaco-list-row .resource > .vsade-branch-changes-state.unstaged {
+	visibility: visible;
+}
+
+/* In the changes of the whole branch, the files that only commits changed are dimmed, like their lines in the diff. */
+.branch-changes-view .monaco-list-row .resource.committed > .name {
+	opacity: 0.6;
+}

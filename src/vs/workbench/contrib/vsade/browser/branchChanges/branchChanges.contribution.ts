@@ -19,6 +19,7 @@ import './branchChangesActions.js';
 import { BranchChangesChangesViewPane } from './branchChangesChangesView.js';
 import { BranchChangesDecorations } from './branchChangesDecorations.js';
 import './branchChangesDiffDim.js';
+import './branchChangesStagingActions.js';
 import { BranchChangesHistoryViewPane } from './branchChangesHistoryView.js';
 import { BranchChangesState } from './branchChangesModel.js';
 import { BranchChangesMultiDiffSourceResolver } from './branchChangesMultiDiff.js';
@@ -39,7 +40,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			type: 'boolean',
 			default: true,
 			scope: ConfigurationScope.WINDOW,
-			markdownDescription: localize('branchChanges.dimCommittedChanges', "Controls whether a diff of all the changes of the branch, opened from the Branch Changes view, shows the changes that are already committed in dimmer colors than the uncommitted ones."),
+			markdownDescription: localize('branchChanges.dimCommittedChanges', "Controls whether a diff of all the changes of the branch, opened from the Branch Changes view, shows the changes that are already committed in dimmer colors than the uncommitted ones, and the staged changes in colors of their own (`vsade.branchChanges.staged*` in `#workbench.colorCustomizations#`)."),
 		},
 	},
 });

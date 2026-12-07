@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { ResourceMap } from '../../../../../base/common/map.js';
 import { isEqual } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { RawContextKey } from '../../../../../platform/contextkey/common/contextkey.js';
@@ -25,6 +26,7 @@ export const enum BranchChangesCommandId {
 	OpenAllChanges = 'vsade.branchChanges.openAllChanges',
 	ClearCommitSelection = 'vsade.branchChanges.clearCommitSelection',
 	PickRepository = 'vsade.branchChanges.pickRepository',
+	UnstageSelectedRanges = 'vsade.branchChanges.unstageSelectedRanges',
 }
 
 export const enum BranchChangesSettingId {
@@ -50,6 +52,8 @@ export const BranchChangesContextKeys = {
 	State: new RawContextKey<string>('vsade.branchChanges.state', 'none'),
 	/** How many git repositories the view can show. */
 	RepositoryCount: new RawContextKey<number>('vsade.branchChanges.repositoryCount', 0),
+	/** Set on a diff editor that shows all the changes of a branch: the file at the merge base ↔ the working tree file. */
+	IsWholeBranchDiff: new RawContextKey<boolean>('vsade.branchChanges.isWholeBranchDiff', false),
 };
 
 /** A git repository the view can show. */
@@ -270,6 +274,73 @@ function toBranchChange(change: IBranchChangesGitChange): IBranchChange | undefi
 		return { status: BranchChangeStatus.Renamed, uri: change.modifiedUri, originalUri: change.originalUri };
 	}
 	return { status: BranchChangeStatus.Modified, uri: change.modifiedUri };
+}
+
+/** Where the uncommitted changes of a file stand: in the index, in the working tree only, or both. */
+export const enum BranchChangeWorkingTreeState {
+	/** Every uncommitted change of the file is staged. */
+	Staged = 'staged',
+	/** Some uncommitted changes of the file are staged, others are not. */
+	PartiallyStaged = 'partiallyStaged',
+	/** No uncommitted change of the file is staged; also an untracked or conflicted file. */
+	Unstaged = 'unstaged',
+}
+
+/** A resource group of Source Control, such as the staged changes of the git extension (`index`). */
+interface IWorkingTreeGroup {
+	readonly id: string;
+	readonly resources: readonly { readonly sourceUri: URI }[];
+}
+
+/** The ids of the resource groups of the git extension that hold changes that are not staged. */
+const UNSTAGED_GROUP_IDS: ReadonlySet<string> = new Set(['workingTree', 'untracked', 'merge']);
+
+/**
+ * The state of every file with uncommitted changes, from the resource groups of the git extension's
+ * Source Control: `index` holds the staged changes; `workingTree`, `untracked` and `merge` the others.
+ */
+export function getWorkingTreeStates(groups: readonly IWorkingTreeGroup[]): ResourceMap<BranchChangeWorkingTreeState> {
+	const staged: URI[] = [];
+	const unstaged: URI[] = [];
+	for (const group of groups) {
+		const target = group.id === 'index' ? staged : UNSTAGED_GROUP_IDS.has(group.id) ? unstaged : undefined;
+		target?.push(...group.resources.map(resource => resource.sourceUri));
+	}
+	return toWorkingTreeStates(staged, unstaged);
+}
+
+/**
+ * The state of every file with uncommitted changes: `staged` are the files with changes in the index,
+ * `unstaged` those with changes in the working tree only (modified, untracked or conflicted).
+ * A file without uncommitted changes has no entry.
+ */
+export function toWorkingTreeStates(staged: readonly URI[], unstaged: readonly URI[]): ResourceMap<BranchChangeWorkingTreeState> {
+	const states = new ResourceMap<BranchChangeWorkingTreeState>();
+	for (const uri of staged) {
+		states.set(uri, BranchChangeWorkingTreeState.Staged);
+	}
+	for (const uri of unstaged) {
+		states.set(uri, states.has(uri) ? BranchChangeWorkingTreeState.PartiallyStaged : BranchChangeWorkingTreeState.Unstaged);
+	}
+	return states;
+}
+
+/**
+ * The state of a folder from those of its files: staged when all of them are, unstaged when none
+ * is, partially staged otherwise. Files without uncommitted changes do not count; undefined when
+ * no file has any.
+ */
+export function combineWorkingTreeStates(states: Iterable<BranchChangeWorkingTreeState | undefined>): BranchChangeWorkingTreeState | undefined {
+	let staged = false;
+	let unstaged = false;
+	for (const state of states) {
+		staged ||= state === BranchChangeWorkingTreeState.Staged || state === BranchChangeWorkingTreeState.PartiallyStaged;
+		unstaged ||= state === BranchChangeWorkingTreeState.Unstaged || state === BranchChangeWorkingTreeState.PartiallyStaged;
+	}
+	return staged && unstaged ? BranchChangeWorkingTreeState.PartiallyStaged
+		: staged ? BranchChangeWorkingTreeState.Staged
+			: unstaged ? BranchChangeWorkingTreeState.Unstaged
+				: undefined;
 }
 
 function compareStrings(a: string, b: string): number {

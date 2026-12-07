@@ -15,14 +15,18 @@ import { LineRange } from '../../../../../editor/common/core/ranges/lineRange.js
 import { Range } from '../../../../../editor/common/core/range.js';
 import { LineRangeMapping } from '../../../../../editor/common/diff/rangeMapping.js';
 import { IDiffEditorContribution, IEditorDecorationsCollection } from '../../../../../editor/common/editorCommon.js';
-import { IModelDeltaDecoration, ITextModel } from '../../../../../editor/common/model.js';
+import { IModelDecorationOptions, IModelDeltaDecoration, ITextModel } from '../../../../../editor/common/model.js';
 import { IEditorWorkerService } from '../../../../../editor/common/services/editorWorker.js';
 import { IResolvedTextEditorModel, ITextModelService } from '../../../../../editor/common/services/resolverService.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IFileService } from '../../../../../platform/files/common/files.js';
+import { ITextFileService } from '../../../../services/textfile/common/textfiles.js';
+import { ISCMService } from '../../../scm/common/scm.js';
 import { BranchChangesSettingId } from '../../common/branchChanges/branchChanges.js';
-import { classifyBranchDiff } from '../../common/branchChanges/branchChangesDiffDim.js';
-import { parseGitResource, toGitResource } from '../../common/gitResource.js';
+import { classifyBranchDiff, refineLineChanges } from '../../common/branchChanges/branchChangesDiffDim.js';
+import { setBranchChangesWorkingTreeDiff } from '../../common/branchChanges/branchChangesStaging.js';
+import { isBranchChangesBaseResource, toGitResource } from '../../common/gitResource.js';
+import { BRANCH_CHANGES_STAGED_CLASS_NAME } from './branchChangesColors.js';
 
 /** Set on the diff editor while the committed changes of the diff are dimmed. */
 const DIM_CLASS_NAME = 'vsade-branch-changes-dim';
@@ -46,37 +50,147 @@ const BRIGHT_DECORATION = {
 	marginClassName: BRIGHT_CLASS_NAME,
 } as const;
 
+/** Marks the uncommitted lines whose change is staged; `branchChangesColors.ts` gives them the staged colors. */
+const STAGED_DECORATION = {
+	description: 'vsade-branch-changes-staged',
+	isWholeLine: true,
+	className: BRANCH_CHANGES_STAGED_CLASS_NAME,
+} as const;
+
 const UPDATE_DELAY = 200;
+
+/** How long changes reported by Source Control are collected before the git documents are read again. */
+const RELOAD_DELAY = 100;
+
+/**
+ * A `git:` document of the file the diff shows, at `HEAD` or in the index, held open so the
+ * editor worker can diff it. Calls `onDidChange` when its content changes, which is how a commit,
+ * staging or unstaging reaches the diff, and when a document that did not exist appears.
+ * {@link reload} reads it again on demand: the git extension reports a change of these documents
+ * late (debounced, and only while the window has focus).
+ */
+class GitDocument extends Disposable {
+
+	private readonly store = this._register(new DisposableStore());
+	private resolved = false;
+	private _model: ITextModel | undefined;
+
+	/** The document, or undefined while git has no such version of the file. */
+	get model(): ITextModel | undefined { return this._model; }
+
+	constructor(
+		private readonly uri: URI,
+		private readonly onDidChange: () => void,
+		private readonly textModelService: ITextModelService,
+		private readonly fileService: IFileService,
+		private readonly textFileService: ITextFileService,
+	) {
+		super();
+	}
+
+	/** Reads the document again from git; a change of its content calls `onDidChange`. */
+	async reload(): Promise<void> {
+		if (!this._model) {
+			this.onDidChange(); // the next update tries to open it again
+			return;
+		}
+
+		try {
+			await this.textFileService.files.resolve(this.uri, { reload: { async: false }, forceReadFromFile: true });
+		} catch {
+			// The version is gone, for example a new file was unstaged: drop the stale content until it appears again
+			this.store.clear();
+			this._model = undefined;
+			this.resolved = false;
+			this.onDidChange();
+		}
+	}
+
+	async resolve(): Promise<void> {
+		if (this.resolved) {
+			return;
+		}
+		this.resolved = true;
+
+		let reference: IReference<IResolvedTextEditorModel>;
+		try {
+			reference = await this.textModelService.createModelReference(this.uri);
+		} catch {
+			// Git has no such version of the file yet: wait for it to appear, for example when it is committed or staged
+			this.resolved = false;
+			if (!this._store.isDisposed) {
+				this.store.clear();
+				this.store.add(this.fileService.onDidFilesChange(e => {
+					if (e.contains(this.uri)) {
+						this.onDidChange();
+					}
+				}));
+			}
+			return;
+		}
+
+		if (this._store.isDisposed) {
+			reference.dispose();
+			return;
+		}
+
+		this.store.clear();
+		this.store.add(reference);
+		this._model = reference.object.textEditorModel;
+		this.store.add(this._model.onDidChangeContent(() => this.onDidChange()));
+	}
+}
 
 /**
  * The state of one diff shown in a diff editor: dims the changes that commits of the branch
- * already made, so the ones that are not committed yet stand out.
+ * already made, so the ones that are not committed yet stand out, and colors the staged ones.
  *
- * It compares the working tree file with `HEAD`, a second diff next to the one the diff editor
- * shows, and keeps the bright class on the lines changed by both (see {@link classifyBranchDiff}).
- * The stylesheet dims every diff line of the editor except the ones that carry the bright class.
+ * It compares the working tree file with `HEAD` and with the index, two diffs next to the one the
+ * diff editor shows, and keeps the bright class on the lines changed by the first and the staged
+ * class on those of them the second leaves alone (see {@link classifyBranchDiff}). The stylesheet
+ * dims every diff line of the editor except the ones that carry the bright class.
  */
 class BranchChangesDiffDimSession extends Disposable {
 
 	private readonly updateScheduler = this._register(new RunOnceScheduler(() => this.update(), UPDATE_DELAY));
-	private readonly headStore = this._register(new DisposableStore());
 	private readonly originalDecorations: IEditorDecorationsCollection;
 	private readonly modifiedDecorations: IEditorDecorationsCollection;
-	private readonly headUri: URI;
-	private headModel: ITextModel | undefined;
-	private headResolved = false;
+	private readonly head: GitDocument;
+	private readonly index: GitDocument;
 	private isUpdating = false;
 
 	constructor(
 		private readonly diffEditor: IDiffEditor,
 		private readonly modified: ITextModel,
-		private readonly textModelService: ITextModelService,
+		textModelService: ITextModelService,
 		private readonly editorWorkerService: IEditorWorkerService,
-		private readonly fileService: IFileService,
+		fileService: IFileService,
+		textFileService: ITextFileService,
+		scmService: ISCMService,
 	) {
 		super();
 
-		this.headUri = toGitResource(modified.uri, 'HEAD');
+		this.head = this._register(new GitDocument(toGitResource(modified.uri, 'HEAD'), () => this.updateScheduler.schedule(), textModelService, fileService, textFileService));
+		// `''` is the index itself; `~` is HEAD until the git extension's next status run lists the file as staged
+		this.index = this._register(new GitDocument(toGitResource(modified.uri, ''), () => this.updateScheduler.schedule(), textModelService, fileService, textFileService));
+
+		// Source Control reports staging, unstaging and commits right away, before the git documents change.
+		// The git extension stages selected lines on top of its `~` document, which it reads again when it
+		// stages, before its status run lists the file as staged: `~` of a new file then stays empty, and the
+		// next staged lines would replace the ones staged before. Read it again too, once the status is current.
+		const stagingBaseUri = toGitResource(modified.uri, '~');
+		const reloadScheduler = this._register(new RunOnceScheduler(() => {
+			this.head.reload();
+			this.index.reload();
+			if (textFileService.files.get(stagingBaseUri)) {
+				textFileService.files.resolve(stagingBaseUri, { reload: { async: true }, forceReadFromFile: true });
+			}
+		}, RELOAD_DELAY));
+		const repository = scmService.getRepository(modified.uri);
+		if (repository) {
+			this._register(repository.provider.onDidChangeResources(() => reloadScheduler.schedule()));
+		}
+
 		this.originalDecorations = diffEditor.getOriginalEditor().createDecorationsCollection();
 		this.modifiedDecorations = diffEditor.getModifiedEditor().createDecorationsCollection();
 		this._register(toDisposable(() => {
@@ -86,6 +200,7 @@ class BranchChangesDiffDimSession extends Disposable {
 
 		this.setDimmed(true);
 		this._register(toDisposable(() => this.setDimmed(false)));
+		this._register(toDisposable(() => setBranchChangesWorkingTreeDiff(this, modified.uri, undefined)));
 
 		this._register(diffEditor.onDidUpdateDiff(() => this.updateScheduler.schedule()));
 		this._register(modified.onDidChangeContent(() => this.updateScheduler.schedule()));
@@ -106,7 +221,7 @@ class BranchChangesDiffDimSession extends Disposable {
 		this.isUpdating = true;
 		try {
 			const version = this.modified.getVersionId();
-			const uncommitted = await this.computeUncommittedChanges();
+			const [uncommitted, unstaged] = await Promise.all([this.computeChanges(this.head), this.computeChanges(this.index)]);
 			if (this._store.isDisposed || version !== this.modified.getVersionId()) {
 				return; // the content changed meanwhile and scheduled another update
 			}
@@ -116,11 +231,15 @@ class BranchChangesDiffDimSession extends Disposable {
 				return; // the diff editor has not computed its diff yet; it notifies when it has
 			}
 
+			// Line staging stages against the index; without a diff from it nothing is offered
+			setBranchChangesWorkingTreeDiff(this, this.modified.uri, unstaged);
+
 			// Without the uncommitted changes the diff keeps the normal colors rather than showing a wrong guess
 			this.setDimmed(!!uncommitted);
-			const { modifiedBright, originalBright } = classifyBranchDiff(total, uncommitted ?? []);
-			this.modifiedDecorations.set(toDecorations(modifiedBright));
-			this.originalDecorations.set(toDecorations(originalBright));
+			// Without the unstaged changes nothing is marked staged
+			const { modifiedBright, originalBright, modifiedStaged, originalStaged } = classifyBranchDiff(total, uncommitted ?? [], uncommitted ? unstaged : undefined);
+			this.modifiedDecorations.set([...toDecorations(modifiedBright, BRIGHT_DECORATION), ...toDecorations(modifiedStaged, STAGED_DECORATION)]);
+			this.originalDecorations.set([...toDecorations(originalBright, BRIGHT_DECORATION), ...toDecorations(originalStaged, STAGED_DECORATION)]);
 		} catch (error) {
 			onUnexpectedError(error);
 		} finally {
@@ -129,69 +248,48 @@ class BranchChangesDiffDimSession extends Disposable {
 	}
 
 	/**
-	 * The changes of the working tree file over `HEAD`. A file that `HEAD` does not have is
-	 * new to the branch's last commit, so all of it is uncommitted. Undefined when the diff cannot
-	 * be computed.
+	 * The changes of the working tree file over `document` (`HEAD` or the index). A file that the
+	 * document does not have is new to it, so all of the file is changed. Undefined when the diff
+	 * cannot be computed.
 	 */
-	private async computeUncommittedChanges(): Promise<readonly LineRangeMapping[] | undefined> {
-		await this.resolveHead();
+	private async computeChanges(document: GitDocument): Promise<readonly LineRangeMapping[] | undefined> {
+		await document.resolve();
 		if (this._store.isDisposed) {
 			return undefined;
 		}
 
-		if (!this.headModel) {
+		if (!document.model) {
 			return [new LineRangeMapping(new LineRange(1, 1), new LineRange(1, this.modified.getLineCount() + 1))];
 		}
 
-		const diff = await this.editorWorkerService.computeDiff(this.headModel.uri, this.modified.uri, { ignoreTrimWhitespace: false, maxComputationTimeMs: 1000, computeMoves: false }, 'advanced');
-		return diff && !diff.quitEarly ? diff.changes : undefined;
+		// Undefined when either side changed meanwhile, which schedules another update
+		return computeRefinedLineChanges(this.editorWorkerService, document.model, this.modified);
 	}
-
-	/** Holds the `HEAD` document open, which the worker needs to diff it, and follows its changes. */
-	private async resolveHead(): Promise<void> {
-		if (this.headResolved) {
-			return;
-		}
-		this.headResolved = true;
-
-		let reference: IReference<IResolvedTextEditorModel>;
-		try {
-			reference = await this.textModelService.createModelReference(this.headUri);
-		} catch {
-			// The file is not in HEAD yet: wait for it to appear, for example when it is committed
-			this.headResolved = false;
-			if (!this._store.isDisposed) {
-				this.headStore.clear();
-				this.headStore.add(this.fileService.onDidFilesChange(e => {
-					if (e.contains(this.headUri)) {
-						this.updateScheduler.schedule();
-					}
-				}));
-			}
-			return;
-		}
-
-		if (this._store.isDisposed) {
-			reference.dispose();
-			return;
-		}
-
-		this.headStore.clear();
-		this.headStore.add(reference);
-		this.headModel = reference.object.textEditorModel;
-		this.headStore.add(this.headModel.onDidChangeContent(() => this.updateScheduler.schedule()));
-	}
-}
-
-function toDecorations(ranges: readonly LineRange[]): IModelDeltaDecoration[] {
-	return ranges
-		.filter(range => !range.isEmpty)
-		.map(range => ({ range: new Range(range.startLineNumber, 1, range.endLineNumberExclusive - 1, 1), options: BRIGHT_DECORATION }));
 }
 
 /**
- * Dims the committed changes of a diff of all the changes of a branch, which the Branch Changes
- * view opens from the file at the merge base to the file in the working tree. Every other diff
+ * The changes from `original` to `modified`, line by line (see {@link refineLineChanges}). Undefined
+ * when the diff cannot be computed or either model changed while it was.
+ */
+export async function computeRefinedLineChanges(editorWorkerService: IEditorWorkerService, original: ITextModel, modified: ITextModel): Promise<LineRangeMapping[] | undefined> {
+	const versions = [original.getVersionId(), modified.getVersionId()];
+	const diff = await editorWorkerService.computeDiff(original.uri, modified.uri, { ignoreTrimWhitespace: false, maxComputationTimeMs: 1000, computeMoves: false }, 'advanced');
+	if (!diff || diff.quitEarly || original.isDisposed() || modified.isDisposed() || versions[0] !== original.getVersionId() || versions[1] !== modified.getVersionId()) {
+		return undefined;
+	}
+	// Per line: a line the algorithm joined into a change while it is the same on both sides is not changed
+	return refineLineChanges(diff.changes, lineNumber => original.getLineContent(lineNumber), lineNumber => modified.getLineContent(lineNumber));
+}
+
+function toDecorations(ranges: readonly LineRange[], options: IModelDecorationOptions): IModelDeltaDecoration[] {
+	return ranges
+		.filter(range => !range.isEmpty)
+		.map(range => ({ range: new Range(range.startLineNumber, 1, range.endLineNumberExclusive - 1, 1), options }));
+}
+
+/**
+ * Dims the committed changes of a diff of all the changes of a branch and colors the staged ones,
+ * which the Branch Changes view opens from the file at the merge base to the file in the working tree. Every other diff
  * editor, and the embedded ones of the multi-file diff editor between their files, is left alone.
  */
 class BranchChangesDiffDimContribution extends Disposable implements IDiffEditorContribution {
@@ -206,6 +304,8 @@ class BranchChangesDiffDimContribution extends Disposable implements IDiffEditor
 		@ITextModelService private readonly textModelService: ITextModelService,
 		@IEditorWorkerService private readonly editorWorkerService: IEditorWorkerService,
 		@IFileService private readonly fileService: IFileService,
+		@ITextFileService private readonly textFileService: ITextFileService,
+		@ISCMService private readonly scmService: ISCMService,
 	) {
 		super();
 
@@ -227,11 +327,11 @@ class BranchChangesDiffDimContribution extends Disposable implements IDiffEditor
 			return;
 		}
 
-		if (parseGitResource(model.original.uri)?.context?.kind !== 'base' || model.modified.uri.scheme !== Schemas.file) {
+		if (!isBranchChangesBaseResource(model.original.uri) || model.modified.uri.scheme !== Schemas.file) {
 			return;
 		}
 
-		this.session.value = new BranchChangesDiffDimSession(this.diffEditor, model.modified, this.textModelService, this.editorWorkerService, this.fileService);
+		this.session.value = new BranchChangesDiffDimSession(this.diffEditor, model.modified, this.textModelService, this.editorWorkerService, this.fileService, this.textFileService, this.scmService);
 	}
 }
 

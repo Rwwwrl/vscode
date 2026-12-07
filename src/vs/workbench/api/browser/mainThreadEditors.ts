@@ -36,6 +36,9 @@ import { LineRangeMapping } from '../../../editor/common/diff/rangeMapping.js';
 import { equals } from '../../../base/common/arrays.js';
 import { Event } from '../../../base/common/event.js';
 import { DiffAlgorithmName } from '../../../editor/common/services/editorWorker.js';
+// FORK: vsade Branch Changes: line staging in a diff from the merge base of the branch
+import { isBranchChangesBaseResource } from '../../contrib/vsade/common/gitResource.js';
+import { getBranchChangesStagingDiffInformation, onDidChangeBranchChangesWorkingTreeDiffs } from '../../contrib/vsade/common/branchChanges/branchChangesStaging.js';
 
 export interface IMainThreadEditorLocator {
 	getEditor(id: string): MainThreadTextEditor | undefined;
@@ -181,7 +184,8 @@ export class MainThreadTextEditors implements MainThreadTextEditorsShape {
 			}
 
 			toDispose.push(quickDiffModelRef);
-			return observableFromEvent(Event.any(quickDiffModelRef.object.onDidChange, diffEditor.onDidUpdateDiff), () => {
+			// FORK: vsade Branch Changes: follow the diff from the index that line staging in a whole-branch diff uses
+			return observableFromEvent(Event.any(quickDiffModelRef.object.onDidChange, diffEditor.onDidUpdateDiff, onDidChangeBranchChangesWorkingTreeDiffs), () => {
 				const diffChanges = diffEditor.getDiffComputationResult()?.changes2 ?? [];
 				const diffInformation = [{
 					original: editorModel.original.uri,
@@ -191,7 +195,8 @@ export class MainThreadTextEditors implements MainThreadTextEditorsShape {
 
 				// Add quick diff information from secondary/contributed providers
 				const quickDiffInformation = quickDiffModelRef.object.getQuickDiffResults()
-					.filter(result => result.providerKind !== 'primary')
+					// FORK: vsade Branch Changes: the git extension stages lines with the index quick diff (primary), which a diff from the merge base does not show
+					.filter(result => result.providerKind !== 'primary' || isBranchChangesBaseResource(editorModel.original.uri))
 					.map(result => ({
 						original: result.original,
 						modified: result.modified,
@@ -199,7 +204,8 @@ export class MainThreadTextEditors implements MainThreadTextEditorsShape {
 					}));
 
 				// Combine diff and quick diff information
-				return diffInformation.concat(quickDiffInformation);
+				// FORK: vsade Branch Changes: a whole-branch diff adds the diff from the index to the file, which line staging needs (untracked files too)
+				return diffInformation.concat(quickDiffInformation, getBranchChangesStagingDiffInformation(editorModel.original.uri, editorModel.modified.uri));
 			});
 		});
 

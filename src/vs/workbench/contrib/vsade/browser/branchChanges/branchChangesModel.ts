@@ -8,12 +8,12 @@ import { structuralEquals } from '../../../../../base/common/equals.js';
 import { onUnexpectedError } from '../../../../../base/common/errors.js';
 import { LRUCache } from '../../../../../base/common/map.js';
 import { Disposable, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { autorun, derivedOpts, IObservable, observableValue, transaction, waitForState } from '../../../../../base/common/observable.js';
+import { autorun, derivedOpts, IObservable, observableFromEvent, observableValue, transaction, waitForState } from '../../../../../base/common/observable.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { ISCMHistoryItem, ISCMHistoryItemRef, ISCMHistoryProvider } from '../../../scm/common/history.js';
 import { ISCMRepository } from '../../../scm/common/scm.js';
-import { BranchChangesBaseSource, BranchChangesScope, getBranchCommits, getEmptyTreeId, IBranchChange, IBranchChangesBase, IBranchCommitSelection, resolveBranchChangesBase, resolveCommitSelection, toBranchChanges } from '../../common/branchChanges/branchChanges.js';
+import { BranchChangesBaseSource, BranchChangesScope, BranchChangeWorkingTreeState, getBranchCommits, getWorkingTreeStates, getEmptyTreeId, IBranchChange, IBranchChangesBase, IBranchCommitSelection, resolveBranchChangesBase, resolveCommitSelection, toBranchChanges } from '../../common/branchChanges/branchChanges.js';
 import { IBranchChangesGit } from './branchChangesGit.js';
 
 export const enum BranchChangesState {
@@ -85,6 +85,13 @@ export class BranchChangesModel extends Disposable {
 	/** The changed files of {@link changes}' scope, sorted by path. */
 	readonly changes: IObservable<readonly IBranchChange[]> = this._changes;
 
+	/**
+	 * Where the uncommitted changes of each file stand, whatever the scope; files without uncommitted
+	 * changes have no entry. Read from the resource groups of Source Control, which are current as
+	 * soon as it reports a change, unlike the state of the git service.
+	 */
+	readonly workingTreeStates: IObservable<ReadonlyMap<URI, BranchChangeWorkingTreeState>>;
+
 	private readonly _changesScope = observableValue<BranchChangesScope | undefined>(this, undefined);
 	/** The scope {@link changes} belong to; lags behind {@link scope} while they load. */
 	readonly changesScope: IObservable<BranchChangesScope | undefined> = this._changesScope;
@@ -117,6 +124,7 @@ export class BranchChangesModel extends Disposable {
 		super();
 
 		this.root = repository.provider.rootUri!;
+		this.workingTreeStates = observableFromEvent(this, repository.provider.onDidChangeResources, () => getWorkingTreeStates(repository.provider.groups));
 
 		this._inputs = derivedOpts<IBranchInputs>({ owner: this, equalsFn: structuralEquals }, reader => {
 			const historyProvider = repository.provider.historyProvider.read(reader);
