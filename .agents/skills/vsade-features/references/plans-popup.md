@@ -8,7 +8,7 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 
 | Setting | Default | Effect |
 |---|---|---|
-| `vsade.plans.folders` | `["plans", ".claude/task-contexts", ".claude/task-plans"]` | The folders shown, one root each. Resource scope, so a project can override it in `.vscode/settings.json`. A relative path is resolved against each workspace folder and, when the workspace folder is a git worktree (its `.git` file reads `gitdir: <main>/.git/worktrees/<name>`), against the main checkout too, where task-context keeps its store. Absolute and `~` paths are accepted. Missing folders are left out; read each time the popup opens. |
+| `vsade.plans.folders` | `["plans", ".claude/task-contexts", ".claude/task-plans"]` | The folders shown, one root each. Resource scope, so a project can override it in `.vscode/settings.json`. A relative path is resolved against each workspace folder only: a git worktree shows its own files, never the main checkout's (deliberate: the popup shows the current branch's files). Absolute and `~` paths are accepted. Missing folders are left out; read each time the popup opens. |
 
 ## Commands
 
@@ -22,7 +22,7 @@ Context key `vsade.plans.popupFocused`: set in the popup's scoped context.
 
 ## Behavior
 
-- Rows look like the Explorer (`ResourceLabels`, the file icon theme's file and folder icons, folders first then by name). Roots are labelled with the configured path, plus the folder name when two roots share a path (worktree and main checkout).
+- Rows look like the Explorer (`ResourceLabels`, the file icon theme's file and folder icons, folders first then by name). Roots are labelled with the configured path, plus the workspace folder name when two roots share a path (multi-root workspaces).
 - Click or Enter opens a file as a **pinned** tab (never a preview) with `preserveFocus`, so the popup stays open; Cmd/Ctrl/Alt+click opens to the side. Folders expand in place.
 - Closes on Escape, a click outside, focus moving elsewhere, or a second click on the status bar entry. A confirmation dialog does not close it.
 - Delete confirms, then moves to the Trash through `IWorkingCopyFileService.delete` (folders recursively). Roots cannot be deleted.
@@ -31,7 +31,7 @@ Context key `vsade.plans.popupFocused`: set in the popup's scoped context.
 ## How It Works
 
 - `PlansPopupService` (`browser/plans/plansPopup.ts`) shows the popup with `IContextViewService.showContextView`, anchored `ABOVE` the status bar item, found with `getElementById(vsade.plans.statusEntry)` like upstream's `folderLocationStatusBar.ts`; without a visible entry it anchors at the bottom left. The tree is a `WorkbenchAsyncDataTree` built like the breadcrumbs file picker.
-- `PlansRootResolver` (`browser/plans/plansRoots.ts`) turns the setting into existing root folders. Pure helpers (worktree `.git` parsing, root labels, setting reading) are in `common/plans/plans.ts`.
+- `PlansRootResolver` (`browser/plans/plansRoots.ts`) turns the setting into existing root folders. Pure helpers (root labels, setting reading) are in `common/plans/plans.ts`.
 
 ## Files
 

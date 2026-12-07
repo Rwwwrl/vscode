@@ -34,7 +34,7 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			items: { type: 'string' },
 			default: [...DEFAULT_PLANS_FOLDERS],
 			scope: ConfigurationScope.RESOURCE,
-			markdownDescription: localize('plans.folders', "Controls the folders the Plans popup of the status bar shows. A relative path is resolved against each workspace folder and, when the workspace folder is a git worktree, against the main checkout as well. Absolute paths and paths starting with `~` are also accepted. Folders that do not exist are left out."),
+			markdownDescription: localize('plans.folders', "Controls the folders the Plans popup of the status bar shows. A relative path is resolved against each workspace folder, so a git worktree shows its own files. Absolute paths and paths starting with `~` are also accepted. Folders that do not exist are left out."),
 		},
 	},
 });
