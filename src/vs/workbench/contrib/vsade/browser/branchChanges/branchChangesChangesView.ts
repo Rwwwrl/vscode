@@ -14,9 +14,10 @@ import { ICompressibleKeyboardNavigationLabelProvider, ICompressibleTreeRenderer
 import { ITreeContextMenuEvent, ITreeDragAndDrop, ITreeDragOverReaction, ITreeNode, ObjectTreeElementCollapseState } from '../../../../../base/browser/ui/tree/tree.js';
 import { toAction } from '../../../../../base/common/actions.js';
 import { compareFileNames } from '../../../../../base/common/comparers.js';
+import { Iterable } from '../../../../../base/common/iterator.js';
 import { DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { Schemas } from '../../../../../base/common/network.js';
-import { autorun, observableFromEvent } from '../../../../../base/common/observable.js';
+import { autorun, derived, observableFromEvent } from '../../../../../base/common/observable.js';
 import { IResourceNode, ResourceTree } from '../../../../../base/common/resourceTree.js';
 import { basename, dirname } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
@@ -34,6 +35,7 @@ import { IOpenEvent, WorkbenchCompressibleObjectTree } from '../../../../../plat
 import { observableConfigValue } from '../../../../../platform/observable/common/platformObservableUtils.js';
 import { IOpenerService } from '../../../../../platform/opener/common/opener.js';
 import { IFileIconTheme, IThemeService } from '../../../../../platform/theme/common/themeService.js';
+import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import { IResourceLabel, ResourceLabels } from '../../../../browser/labels.js';
 import { fillEditorsDragData } from '../../../../browser/dnd.js';
 import { ViewPane } from '../../../../browser/parts/views/viewPane.js';
@@ -42,6 +44,8 @@ import { IViewDescriptorService } from '../../../../common/views.js';
 import { IDecorationsService } from '../../../../services/decorations/common/decorations.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
 import { ViewMode } from '../../../scm/common/scm.js';
+import { getFileFilterExpandedFolders, getFileFilterPath, IFileFilterQuery, matchesFileFilter } from '../../common/fileFilter/fileFilter.js';
+import { FileFilterWidget } from '../fileFilter/fileFilterWidget.js';
 import { BRANCH_CHANGES_CHANGES_VIEW_ID, BranchChangesScope, describeBranchChangesScope, getBranchChangeDragResource, hasModifiedSide, IBranchChange } from '../../common/branchChanges/branchChanges.js';
 import { toBranchChangeLabelResource } from './branchChangesDecorations.js';
 import { BranchChangesModel, BranchChangesState } from './branchChangesModel.js';
@@ -55,8 +59,16 @@ function isFolder(element: BranchChangesTreeElement): element is IResourceNode<I
 	return ResourceTree.isResourceNode(element);
 }
 
+/** How the folders of the tree view open: on their own, or as the file filter decides. */
+interface IFolderState {
+	/** The folders the file filter opens, `undefined` while it filters nothing. */
+	readonly expanded: ReadonlySet<IResourceNode<IBranchChange, void>> | undefined;
+	/** Set the folders to the state of the filter, instead of keeping the state the user gave them. */
+	readonly reset: boolean;
+}
+
 /** The elements of the changes: flat in the list view, nested folders in the tree view. */
-function toTreeElements(changes: readonly IBranchChange[], viewMode: ViewMode, root: URI): ICompressedTreeElement<BranchChangesTreeElement>[] {
+function toTreeElements(changes: readonly IBranchChange[], viewMode: ViewMode, root: URI, getFolderState: (tree: ResourceTree<IBranchChange, void>) => IFolderState): ICompressedTreeElement<BranchChangesTreeElement>[] {
 	if (viewMode === ViewMode.List) {
 		return changes.map(change => ({ element: change, incompressible: true }));
 	}
@@ -65,10 +77,22 @@ function toTreeElements(changes: readonly IBranchChange[], viewMode: ViewMode, r
 	for (const change of changes) {
 		tree.add(change.uri, change);
 	}
-	return toFolderChildren(tree.root);
+	return toFolderChildren(tree.root, getFolderState(tree));
 }
 
-function toFolderChildren(folder: IResourceNode<IBranchChange, void>): ICompressedTreeElement<BranchChangesTreeElement>[] {
+function getCollapseState(folder: IResourceNode<IBranchChange, void>, state: IFolderState): ObjectTreeElementCollapseState {
+	if (!state.expanded) {
+		// New folders are expanded, known ones keep their state
+		return state.reset ? ObjectTreeElementCollapseState.Expanded : ObjectTreeElementCollapseState.PreserveOrExpanded;
+	}
+	const expanded = state.expanded.has(folder);
+	if (state.reset) {
+		return expanded ? ObjectTreeElementCollapseState.Expanded : ObjectTreeElementCollapseState.Collapsed;
+	}
+	return expanded ? ObjectTreeElementCollapseState.PreserveOrExpanded : ObjectTreeElementCollapseState.PreserveOrCollapsed;
+}
+
+function toFolderChildren(folder: IResourceNode<IBranchChange, void>, state: IFolderState): ICompressedTreeElement<BranchChangesTreeElement>[] {
 	// Folders first, like the tree view of Source Control
 	const children = [...folder.children].sort((a, b) => {
 		const aIsFolder = a.element === undefined;
@@ -83,9 +107,8 @@ function toFolderChildren(folder: IResourceNode<IBranchChange, void>): ICompress
 
 		return {
 			element: child,
-			children: toFolderChildren(child),
-			// New folders are expanded, known ones keep their state
-			collapsed: ObjectTreeElementCollapseState.PreserveOrExpanded,
+			children: toFolderChildren(child, state),
+			collapsed: getCollapseState(child, state),
 			incompressible: !child.parent?.parent,
 		};
 	});
@@ -283,9 +306,12 @@ export class BranchChangesChangesViewPane extends ViewPane {
 
 	private readonly baseTitle: string;
 
+	private filterWidget!: FileFilterWidget;
+	private viewElement!: HTMLElement;
 	private treeContainer!: HTMLElement;
 	private messageElement!: HTMLElement;
 	private tree!: WorkbenchCompressibleObjectTree<BranchChangesTreeElement>;
+	private lastLayout: { height: number; width: number } | undefined;
 
 	/** The model whose changes the tree shows. */
 	private model: BranchChangesModel | undefined;
@@ -305,6 +331,7 @@ export class BranchChangesChangesViewPane extends ViewPane {
 		@IHoverService hoverService: IHoverService,
 		@IBranchChangesService private readonly branchChangesService: IBranchChangesService,
 		@IEditorService private readonly editorService: IEditorService,
+		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 	) {
 		super(options, keybindingService, contextMenuService, configurationService, contextKeyService, viewDescriptorService, instantiationService, openerService, themeService, hoverService);
 
@@ -318,10 +345,21 @@ export class BranchChangesChangesViewPane extends ViewPane {
 	protected override renderBody(container: HTMLElement): void {
 		super.renderBody(container);
 
-		const view = append(container, $('.branch-changes-view'));
-		this.treeContainer = append(view, $('.branch-changes-tree.file-icon-themable-tree.show-file-icons'));
-		this.messageElement = append(view, $('.branch-changes-message.hidden'));
+		this.filterWidget = this._register(this.instantiationService.createInstance(FileFilterWidget, this.id, this.element));
+		append(container, this.filterWidget.element);
+		this._register(this.filterWidget.onDidChangeHeight(() => this.relayout()));
+
+		this.viewElement = append(container, $('.branch-changes-view'));
+		this.treeContainer = append(this.viewElement, $('.branch-changes-tree.file-icon-themable-tree.show-file-icons'));
+		this.messageElement = append(this.viewElement, $('.branch-changes-message.hidden'));
 		this.createTree(this.treeContainer);
+
+		this._register(this.filterWidget.onDidRequestFocusView(() => {
+			if (!this.tree.getFocus().length) {
+				this.tree.focusFirst();
+			}
+			this.tree.domFocus();
+		}));
 
 		// The welcome content explains a repository the view cannot show changes of
 		this._register(autorun(reader => {
@@ -390,14 +428,30 @@ export class BranchChangesChangesViewPane extends ViewPane {
 
 	/** Shows the changes of `model` until `store` is disposed. */
 	private bindModel(model: BranchChangesModel, store: DisposableStore): void {
+		// The changes the file filter lets through
+		const shownChanges = derived(reader => this.filterChanges(model, model.changes.read(reader), this.filterWidget.query.read(reader)));
+
+		// The query the folders were last set to; a new one sets them again
+		let foldedQuery: IFileFilterQuery | undefined;
 		store.add(autorun(reader => {
-			const changes = model.changes.read(reader);
+			const changes = shownChanges.read(reader);
+			const query = this.filterWidget.query.read(reader);
 			const viewMode = this.branchChangesService.viewMode.read(reader);
 			const viewModeChanged = viewMode !== this.viewMode;
 			this.viewMode = viewMode;
 
+			const reset = query !== foldedQuery;
+			foldedQuery = query;
+			const getFolderState = (tree: ResourceTree<IBranchChange, void>): IFolderState => ({
+				expanded: query && getFileFilterExpandedFolders(query, [tree.root], {
+					getChildFolders: folder => Iterable.filter(folder.children, child => !child.element),
+					getPath: folder => getFileFilterPath(folder.uri, this.workspaceContextService.getWorkspaceFolder(folder.uri)?.uri, model.root),
+				}),
+				reset,
+			});
+
 			// Rows that keep their identity keep their state, the rest is rendered again
-			this.tree.setChildren(null, toTreeElements(changes, viewMode, model.root), { diffIdentityProvider: new BranchChangesIdentityProvider() });
+			this.tree.setChildren(null, toTreeElements(changes, viewMode, model.root, getFolderState), { diffIdentityProvider: new BranchChangesIdentityProvider() });
 			if (viewModeChanged) {
 				this.tree.rerender();
 				this.updateIndentStyles();
@@ -411,9 +465,11 @@ export class BranchChangesChangesViewPane extends ViewPane {
 		}));
 
 		store.add(autorun(reader => {
-			const isEmpty = model.state.read(reader) === BranchChangesState.Ready && !model.isLoading.read(reader) && model.changes.read(reader).length === 0;
-			this.messageElement.textContent = isEmpty ? localize('branchChanges.noChanges', "No changes") : '';
-			this.messageElement.classList.toggle('hidden', !isEmpty);
+			const isReady = model.state.read(reader) === BranchChangesState.Ready && !model.isLoading.read(reader);
+			const message = !isReady ? '' : model.changes.read(reader).length === 0 ? localize('branchChanges.noChanges', "No changes")
+				: shownChanges.read(reader).length === 0 ? localize('branchChanges.noMatchingChanges', "No matching changes") : '';
+			this.messageElement.textContent = message;
+			this.messageElement.classList.toggle('hidden', !message);
 		}));
 
 		store.add(autorun(reader => {
@@ -422,6 +478,16 @@ export class BranchChangesChangesViewPane extends ViewPane {
 				reader.store.add(toDisposable(() => progress.done()));
 			}
 		}));
+	}
+
+	/** The changes whose path, or path before a rename, matches the file filter. */
+	private filterChanges(model: BranchChangesModel, changes: readonly IBranchChange[], query: IFileFilterQuery | undefined): readonly IBranchChange[] {
+		if (!query) {
+			return changes;
+		}
+
+		const matches = (uri: URI) => matchesFileFilter(query, getFileFilterPath(uri, this.workspaceContextService.getWorkspaceFolder(uri)?.uri, model.root));
+		return changes.filter(change => matches(change.uri) || (!!change.originalUri && matches(change.originalUri)));
 	}
 
 	private describeScope(scope: BranchChangesScope | undefined, baseName: string | undefined): string | undefined {
@@ -484,9 +550,19 @@ export class BranchChangesChangesViewPane extends ViewPane {
 
 	protected override layoutBody(height: number, width: number): void {
 		super.layoutBody(height, width);
+		this.lastLayout = { height, width };
 
-		this.treeContainer.style.height = `${height}px`;
-		this.tree.layout(height, width);
+		this.filterWidget.layout(width);
+		const treeHeight = Math.max(0, height - this.filterWidget.height);
+		this.viewElement.style.height = `${treeHeight}px`;
+		this.treeContainer.style.height = `${treeHeight}px`;
+		this.tree.layout(treeHeight, width);
+	}
+
+	private relayout(): void {
+		if (this.lastLayout) {
+			this.layoutBody(this.lastLayout.height, this.lastLayout.width);
+		}
 	}
 
 	override focus(): void {

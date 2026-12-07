@@ -9,7 +9,8 @@ import { mark } from '../../../../base/common/performance.js';
 import { VIEWLET_ID, VIEW_ID, IFilesConfiguration, ExplorerViewletVisibleContext } from '../common/files.js';
 import { IViewletViewOptions } from '../../../browser/parts/views/viewsViewlet.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
-import { ExplorerView } from './views/explorerView.js';
+// FORK: File filter: the view class is named here and in createView, with no registry to give the Explorer the filter input on top
+import { VsadeExplorerView as ExplorerView } from '../../vsade/browser/fileFilter/vsadeExplorerView.js';
 import { EmptyView } from './views/emptyView.js';
 import { OpenEditorsView } from './views/openEditorsView.js';
 import { IStorageService } from '../../../../platform/storage/common/storage.js';

@@ -71,6 +71,8 @@ import { IContextKey, IContextKeyService } from '../../../../../platform/context
 import { CountBadge } from '../../../../../base/browser/ui/countBadge/countBadge.js';
 import { listFilterMatchHighlight, listFilterMatchHighlightBorder } from '../../../../../platform/theme/common/colorRegistry.js';
 import { asCssVariable } from '../../../../../platform/theme/common/colorUtils.js';
+// FORK: File filter: the find provider below searches file names only, with no seam to search relative paths
+import { getVsadeExplorerFilterResults } from '../../../vsade/browser/fileFilter/explorerFileFilterSearch.js';
 
 export class ExplorerDelegate implements IListVirtualDelegate<ExplorerItem> {
 
@@ -120,7 +122,8 @@ export class ExplorerDataSource implements IAsyncDataSource<ExplorerItem | Explo
 		}
 
 		if (this.findProvider.isShowingFilterResults()) {
-			return Array.from(element.children.values());
+			// FORK: File filter: a filter session the find widget did not start has no find filter in the tree to hide what is not a result
+			return Array.from(element.children.values()).filter(child => this.findProvider.isVisible(child));
 		}
 
 		const hasError = element.error;
@@ -582,6 +585,11 @@ export class ExplorerFindProvider implements IAsyncFindProvider<ExplorerItem> {
 	}
 
 	private async getSearchResults(pattern: string, roots: ExplorerItem[], matchType: TreeFindMatchType, token: CancellationToken): Promise<{ explorerRoot: ExplorerItem; files: URI[]; directories: URI[]; hitMaxResults: boolean }[]> {
+		// FORK: File filter: the filter input above the Explorer searches relative paths for the session it runs
+		const vsadeResults = getVsadeExplorerFilterResults(token, roots, this.filesFilter);
+		if (vsadeResults) {
+			return vsadeResults;
+		}
 		const patternLowercase = pattern.toLowerCase();
 		const isFuzzyMatch = matchType === TreeFindMatchType.Fuzzy;
 		return await Promise.all(roots.map((root, index) => this.searchInWorkspace(patternLowercase, root, index, isFuzzyMatch, token)));
