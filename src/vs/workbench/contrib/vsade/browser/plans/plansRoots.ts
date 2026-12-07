@@ -5,14 +5,14 @@
 
 import { untildify } from '../../../../../base/common/labels.js';
 import { Schemas } from '../../../../../base/common/network.js';
-import { basename, joinPath } from '../../../../../base/common/resources.js';
+import { joinPath } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IFileService } from '../../../../../platform/files/common/files.js';
 import { IUriIdentityService } from '../../../../../platform/uriIdentity/common/uriIdentity.js';
 import { IWorkspaceContextService, IWorkspaceFolder } from '../../../../../platform/workspace/common/workspace.js';
 import { IPathService } from '../../../../services/path/common/pathService.js';
-import { IPlansRootCandidate, labelPlansRoots, parseWorktreeMainCheckout, PlansSettingId, readPlansFolders } from '../../common/plans/plans.js';
+import { IPlansRootCandidate, labelPlansRoots, PlansSettingId, readPlansFolders } from '../../common/plans/plans.js';
 
 /** A configured folder of the plans popup that exists on disk. */
 export interface IPlansRoot {
@@ -27,8 +27,7 @@ interface IResolvedCandidate extends IPlansRootCandidate {
 
 /**
  * Resolves `vsade.plans.folders` into the folders the plans popup shows. A relative path is resolved against every
- * workspace folder and, for a workspace folder that is a git worktree, against its main checkout too, where tools
- * such as task-context keep their files. Missing folders are left out.
+ * workspace folder only, so a git worktree shows its own files. Missing folders are left out.
  */
 export class PlansRootResolver {
 
@@ -71,12 +70,6 @@ export class PlansRootResolver {
 		const pathLibrary = await this.pathService.path;
 		const userHome = await this.pathService.userHome();
 		const userHomePath = userHome.scheme === Schemas.file ? userHome.fsPath : userHome.path;
-		const mainCheckout = await this.findMainCheckout(folder.uri);
-		const bases = [{ uri: folder.uri, name: folder.name }];
-		if (mainCheckout) {
-			bases.push({ uri: mainCheckout, name: basename(mainCheckout) });
-		}
-
 		const candidates: IResolvedCandidate[] = [];
 		for (const path of paths) {
 			if (/^~($|\/|\\)/.test(path)) {
@@ -85,29 +78,10 @@ export class PlansRootResolver {
 				candidates.push({ path, folderName: undefined, resource: await this.pathService.fileURI(path) });
 			} else {
 				const relativePath = pathLibrary.sep === '\\' ? path.replace(/\\/g, '/') : path;
-				for (const base of bases) {
-					candidates.push({ path, folderName: base.name, resource: joinPath(base.uri, relativePath) });
-				}
+				candidates.push({ path, folderName: folder.name, resource: joinPath(folder.uri, relativePath) });
 			}
 		}
 		return candidates;
-	}
-
-	/** The main checkout of a workspace folder that is a git worktree, or undefined. */
-	private async findMainCheckout(folder: URI): Promise<URI | undefined> {
-		let content: string;
-		try {
-			// A `.git` folder fails to read, which is the common case of a folder that is not a worktree
-			content = (await this.fileService.readFile(joinPath(folder, '.git'), { limits: { size: 4096 } })).value.toString();
-		} catch {
-			return undefined;
-		}
-		const checkout = parseWorktreeMainCheckout(content);
-		if (!checkout) {
-			return undefined;
-		}
-		const pathLibrary = await this.pathService.path;
-		return pathLibrary.isAbsolute(checkout) ? this.pathService.fileURI(checkout) : joinPath(folder, checkout);
 	}
 
 	private async isFolder(resource: URI): Promise<boolean> {

@@ -24,26 +24,10 @@ export const enum PlansSettingId {
 /** The folders the plans popup shows by default, relative to each workspace folder. */
 export const DEFAULT_PLANS_FOLDERS: readonly string[] = ['plans', '.claude/task-contexts', '.claude/task-plans'];
 
-/**
- * The main checkout of a git worktree, from the content of the worktree's `.git` file
- * (`gitdir: <main checkout>/.git/worktrees/<name>`). Undefined for anything else, a submodule among them.
- * The path is returned as written, so it may be relative to the worktree folder.
- */
-export function parseWorktreeMainCheckout(gitFileContent: string): string | undefined {
-	const match = /^gitdir:\s*(?<gitDir>.+?)\s*$/m.exec(gitFileContent);
-	const gitDir = match?.groups?.gitDir;
-	if (!gitDir) {
-		return undefined;
-	}
-	const worktree = /^(?<checkout>.*?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+[\\/]?$/.exec(gitDir);
-	const checkout = worktree?.groups?.checkout;
-	return checkout || undefined;
-}
-
 export interface IPlansRootCandidate {
 	/** The path as configured, such as `plans`. */
 	readonly path: string;
-	/** The name of the folder the path was resolved against, such as the workspace folder or the main checkout. */
+	/** The name of the workspace folder the path was resolved against. */
 	readonly folderName: string | undefined;
 }
 
