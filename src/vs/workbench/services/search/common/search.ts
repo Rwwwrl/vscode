@@ -87,6 +87,8 @@ export interface IFolderQuery<U extends UriComponents = URI> {
 	disregardGlobalIgnoreFiles?: boolean;
 	disregardParentIgnoreFiles?: boolean;
 	ignoreSymlinks?: boolean;
+	// FORK: vsade.quickOpen.ignoreFile, the one ignore file at the folder root that filters Go to File
+	vsadeIgnoreFile?: string;
 }
 
 export interface ICommonQueryProps<U extends UriComponents> {

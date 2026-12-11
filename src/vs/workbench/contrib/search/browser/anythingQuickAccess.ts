@@ -65,6 +65,8 @@ import { IOpenerService, OpenInternalOptions } from '../../../../platform/opener
 import { INotificationService } from '../../../../platform/notification/common/notification.js';
 import { IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
 import { IExternalUriOpenerService, ILinkHandler } from '../../externalUriOpener/common/externalUriOpenerService.js';
+// FORK: vsade.quickOpen.ignoreFile filters Go to File by one ignore file
+import { QuickOpenQueryBuilder } from '../../vsade/browser/quickOpenIgnoreFile/quickOpenQueryBuilder.js';
 
 export interface IAnythingQuickPickItem extends IPickerQuickAccessItem, IQuickPickItemWithResource {
 	readonly editor?: EditorInput | IResourceEditorInput;
@@ -220,7 +222,8 @@ export class AnythingQuickAccessProvider extends PickerQuickAccessProvider<IAnyt
 			}
 		}(this, instantiationService));
 
-		this.fileQueryBuilder = this.instantiationService.createInstance(QueryBuilder);
+		// FORK: vsade.quickOpen.ignoreFile filters Go to File by one ignore file
+		this.fileQueryBuilder = this.instantiationService.createInstance(QuickOpenQueryBuilder);
 		this.workspaceSymbolsQuickAccess = this._register(instantiationService.createInstance(SymbolsQuickAccessProvider));
 		this.editorSymbolsQuickAccess = this.instantiationService.createInstance(GotoSymbolQuickAccessProvider);
 	}

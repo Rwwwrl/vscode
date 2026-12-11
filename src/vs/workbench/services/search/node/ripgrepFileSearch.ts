@@ -14,9 +14,16 @@ import { IFileQuery, IFolderQuery } from '../common/search.js';
 import { anchorGlob } from './ripgrepSearchUtils.js';
 import { getExcludeExceptionGlobs } from './ripgrepTextSearchEngine.js';
 import { rgDiskPath } from '../../../../base/node/ripgrep.js';
+// FORK: vsade.quickOpen.ignoreFile checks that the ignore file exists
+import { SymlinkSupport } from '../../../../base/node/pfs.js';
 
 export async function spawnRipgrepCmd(config: IFileQuery, folderQuery: IFolderQuery, includePattern?: glob.IExpression, excludePattern?: glob.IExpression, numThreads?: number, excludeExceptions?: readonly string[]) {
 	const rgArgs = getRgArgs(config, folderQuery, includePattern, excludePattern, numThreads, excludeExceptions);
+	// FORK: vsade.quickOpen.ignoreFile, the ignore file at the folder root that alone filters Go to File
+	const vsadeIgnoreFile = folderQuery.vsadeIgnoreFile && path.join(folderQuery.folder.fsPath, folderQuery.vsadeIgnoreFile);
+	if (vsadeIgnoreFile && await SymlinkSupport.existsFile(vsadeIgnoreFile)) {
+		rgArgs.args.push('--ignore-file', vsadeIgnoreFile);
+	}
 	const cwd = folderQuery.folder.fsPath;
 	const resolvedRgDiskPath = await rgDiskPath();
 	return {
