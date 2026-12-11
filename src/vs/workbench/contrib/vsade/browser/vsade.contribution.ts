@@ -15,6 +15,7 @@ import './gitSnapshotLanguageFeatures/gitSnapshotLanguageFeatures.contribution.j
 import './markdownPreview/markdownPreview.contribution.js';
 import './multibuffer/multibuffer.contribution.js';
 import './plans/plans.contribution.js';
+import './quickOpenIgnoreFile/quickOpenIgnoreFile.contribution.js';
 import './revealInExplorer/revealInExplorer.contribution.js';
 import './scmGraph/scmGraph.contribution.js';
 import './scmRepositories/scmRepositories.contribution.js';
