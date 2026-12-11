@@ -19,6 +19,11 @@ export const MULTIBUFFER_INPUT_TYPE_ID = 'vsade.multibuffer.input';
 /** The scheme of the resource of a multibuffer input, which tells one multibuffer from another. */
 export const MULTIBUFFER_SCHEME = 'vsade-multibuffer';
 
+/** Whether `resource` is that of a multibuffer input rather than of a file. */
+export function isMultibufferResource(resource: URI | undefined): boolean {
+	return resource?.scheme === MULTIBUFFER_SCHEME;
+}
+
 /**
  * Set in the scoped context of a multibuffer, and so in the context of the editors of its excerpts, such as for the menus
  * and keybindings of the commands that act on the excerpt with the cursor.

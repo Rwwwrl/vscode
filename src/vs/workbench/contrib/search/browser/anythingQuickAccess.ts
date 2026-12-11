@@ -67,6 +67,8 @@ import { IEditorGroupsService } from '../../../services/editor/common/editorGrou
 import { IExternalUriOpenerService, ILinkHandler } from '../../externalUriOpener/common/externalUriOpenerService.js';
 // FORK: vsade.quickOpen.ignoreFile filters Go to File by one ignore file
 import { QuickOpenQueryBuilder } from '../../vsade/browser/quickOpenIgnoreFile/quickOpenQueryBuilder.js';
+// FORK: multibuffers are listed by the editor history picker (space s r), not by Go to File
+import { isMultibufferResource } from '../../vsade/common/multibuffer/multibuffer.js';
 
 export interface IAnythingQuickPickItem extends IPickerQuickAccessItem, IQuickPickItemWithResource {
 	readonly editor?: EditorInput | IResourceEditorInput;
@@ -643,7 +645,8 @@ export class AnythingQuickAccessProvider extends PickerQuickAccessProvider<IAnyt
 
 		// Just return all history entries if not searching
 		if (!query.normalized) {
-			return this.historyService.getHistory().map(editor => this.createAnythingPick(editor, configuration));
+			// FORK: multibuffers are listed by the editor history picker (space s r), not by Go to File
+			return this.historyService.getHistory().filter(editor => !isMultibufferResource(editor.resource)).map(editor => this.createAnythingPick(editor, configuration));
 		}
 
 		if (!this.configuration.includeHistory) {
@@ -655,7 +658,8 @@ export class AnythingQuickAccessProvider extends PickerQuickAccessProvider<IAnyt
 		const editorHistoryPicks: Array<IAnythingQuickPickItem> = [];
 		for (const editor of this.historyService.getHistory()) {
 			const resource = editor.resource;
-			if (!resource) {
+			// FORK: multibuffers are listed by the editor history picker (space s r), not by Go to File
+			if (!resource || isMultibufferResource(resource)) {
 				continue;
 			}
 
