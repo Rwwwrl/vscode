@@ -15,6 +15,7 @@ import { ManagedVirtualizedItem, VirtualizedItemManager } from '../../../../../e
 import { Range } from '../../../../../editor/common/core/range.js';
 import { ITextModelService } from '../../../../../editor/common/services/resolverService.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
+import { IQuickDiffModelService } from '../../../scm/browser/quickDiffModel.js';
 import { estimateExcerptsHeight, estimateLineTop } from '../../common/multibuffer/multibufferExcerpts.js';
 import { IMultibufferViewState } from './multibufferEditorInput.js';
 import { IMultibufferFileHost, IMultibufferFindDecorations, MULTIBUFFER_FILE_HEADER_HEIGHT, MULTIBUFFER_SEPARATOR_HEIGHT, MultibufferFileBinding, MultibufferFileTemplate } from './multibufferFileTemplate.js';
@@ -81,6 +82,7 @@ export class MultibufferWidget extends Disposable implements IMultibufferFileHos
 		readonly expandLines: IObservable<number>,
 		@IInstantiationService instantiationService: IInstantiationService,
 		@ITextModelService private readonly textModelService: ITextModelService,
+		@IQuickDiffModelService private readonly quickDiffModelService: IQuickDiffModelService,
 	) {
 		super();
 
@@ -301,8 +303,14 @@ export class MultibufferWidget extends Disposable implements IMultibufferFileHos
 			const reference = await this.textModelService.createModelReference(item.resource);
 			if (token.isCancellationRequested) {
 				reference.dispose();
-			} else {
-				store.add(reference);
+				return;
+			}
+			store.add(reference);
+			// The git diff of the file stays with its model, so its indicators show at once when it scrolls back into view
+			// rather than after its diff is computed again; none for a file that is not a text file of the workspace
+			const quickDiff = this.quickDiffModelService.createQuickDiffModelReference(item.resource);
+			if (quickDiff) {
+				store.add(quickDiff);
 			}
 		} catch {
 			// The editor of the file tells why it cannot load it, once the file scrolls into the viewport

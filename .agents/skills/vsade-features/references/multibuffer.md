@@ -9,11 +9,11 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 | The owner says | What it is | Where |
 |---|---|---|
 | top search bar, multibuffer search input | `.vsade-multibuffer-header`: a `MenuWorkbenchToolBar` (`vsade.multibuffer.headerToolbar`: Show Only Matching Lines / Show Lines Around Matches), a `ContextScopedFindInput` with Aa / ab / .* toggles, and the "N matches in M files" summary | `browser/multibuffer/multibufferEditor.ts` (`createEditor`, `createSearchInput`) |
-| file header | `.vsade-multibuffer-file-header`: collapse chevron, file icon + workspace-relative path (one `ResourceLabel` name, multi-root `folder • path`, outside the workspace `~/...`), "N matches", Open File / Open File to the Side (`vsade.multibuffer.fileToolbar`). Draggable like an editor tab. | `browser/multibuffer/multibufferFileTemplate.ts` (`renderLabel`, `createBinding`) |
+| file header | `.vsade-multibuffer-file-header`: collapse chevron, file icon, file name and its dimmed workspace-relative folder, as Go to File lists files (`ResourceLabel` name + description; multi-root `folder • path`, outside the workspace `~/...`), "N matches", Open File / Open File to the Side (`vsade.multibuffer.fileToolbar`). Draggable like an editor tab. | `browser/multibuffer/multibufferFileTemplate.ts` (`renderLabel`, `createBinding`) |
 | excerpt | The `CodeEditorWidget` of one file with hidden areas outside its excerpts. Its gutter matches the editor of the file: folding is off, but `lineDecorationsWidth` keeps the 16px of the folding controls, and `lineNumbersMinChars` is 3 as in `textEditor.ts` | `browser/multibuffer/multibufferFileTemplate.ts`, `common/multibuffer/multibufferExcerpts.ts` |
 | hidden lines row, "N hidden lines" | The separator view zone between excerpts, with expand up/down | `browser/multibuffer/multibufferFileTemplate.ts` (`.vsade-multibuffer-separator`) |
 | multibuffer Cmd+F, find widget | A `SimpleFindWidget` subclass that finds in the shown lines of all files; replaces the stock editor find, which is removed from the excerpts' contributions. Follows `editor.find.cursorMoveOnType`: when it is `false`, typing only highlights ("? of N") and Enter or the arrows move. | `browser/multibuffer/multibufferFindWidget.ts`, `common/multibuffer/multibufferFind.ts` |
-| git diff indicators, gutter indicators | The added / changed / removed bars in the gutter of each excerpt, the same as in the editor of the file (the quick diff: uncommitted changes, staged ones dimmer). Upstream only decorates the editors of editor tabs, so `MultibufferQuickDiffDecorator` puts them on an excerpt editor while its file is on screen, with upstream's `dirty-diff-*` classes; follows `scm.diffDecorations` (`all` or `gutter`), `scm.diffDecorationsGutterPattern`, width and visibility. Clicking one opens upstream's diff peek (its editor contribution is in the excerpts). | `browser/multibuffer/multibufferQuickDiff.ts`, `common/multibuffer/multibufferQuickDiff.ts` |
+| git diff indicators, gutter indicators | The added / changed / removed bars in the gutter of each excerpt, the same as in the editor of the file (the quick diff: uncommitted changes, staged ones dimmer). Upstream only decorates the editors of editor tabs, so `MultibufferQuickDiffDecorator` puts them on an excerpt editor while its file is on screen (the `QuickDiffModel` itself is kept with the text model, see Loading Files, so they show in the first frame when a file scrolls back), with upstream's `dirty-diff-*` classes; follows `scm.diffDecorations` (`all` or `gutter`), `scm.diffDecorationsGutterPattern`, width and visibility. Clicking one opens upstream's diff peek (its editor contribution is in the excerpts). | `browser/multibuffer/multibufferQuickDiff.ts`, `common/multibuffer/multibufferQuickDiff.ts` |
 | match highlight | Decoration `vsade-multibuffer-match` on the search or reference matches; green by default so it differs from the Cmd+F matches, which use upstream's find decorations | `browser/multibuffer/multibufferColors.ts` |
 
 ## Commands
@@ -46,7 +46,7 @@ A text search multibuffer has an optional `MultibufferSearchScope` (`common/mult
 
 ## Loading Files
 
-A file loads its text model when it comes within 1.5 viewports of the viewport (`MultibufferWidget.preload`, at most 40 files off screen per pass), and its editor shows it once it scrolls into view. The `MultibufferModel` keeps every model that loaded (`keepLoaded`) until the multibuffer has other files (`setFiles`, a new search) or its tab closes: scrolling away or switching to another tab releases nothing, so a file shown once shows again at once with its colours. As in Zed, nothing loads up front; unlike Zed, a loaded model is an open document for extensions and language servers, so the files scrolled past stay open for them while the tab is open.
+A file loads its text model when it comes within 1.5 viewports of the viewport (`MultibufferWidget.preload`, at most 40 files off screen per pass), and its editor shows it once it scrolls into view. The `MultibufferModel` keeps every model that loaded, with its quick diff (`keepLoaded`; the quick diff recomputes on changes of its repository meanwhile), until the multibuffer has other files (`setFiles`, a new search) or its tab closes: scrolling away or switching to another tab releases nothing, so a file shown once shows again at once with its colours. As in Zed, nothing loads up front; unlike Zed, a loaded model is an open document for extensions and language servers, so the files scrolled past stay open for them while the tab is open.
 
 ## Switching Back to a Multibuffer
 
@@ -67,7 +67,7 @@ The view state of the input (`IMultibufferViewState`) keeps the scroll and the f
 
 ## Upstream Patch Points
 
-None; fork-owned files only.
+- `contrib/search/browser/anythingQuickAccess.ts`: Go to File leaves multibuffers out of its editor history picks (`isMultibufferResource`, `common/multibuffer/multibuffer.ts`); the editor history picker lists them.
 
 ## Tests
 

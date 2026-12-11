@@ -14,7 +14,7 @@ import { BugIndicatingError } from '../../../../../base/common/errors.js';
 import { DisposableStore, MutableDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { autorun, constObservable, derived, IObservable, ISettableObservable, ITransaction, observableValue, runOnChange } from '../../../../../base/common/observable.js';
 import { deepClone } from '../../../../../base/common/objects.js';
-import { basename } from '../../../../../base/common/resources.js';
+import { basename, basenameOrAuthority, dirname } from '../../../../../base/common/resources.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { isObject } from '../../../../../base/common/types.js';
 import { ICodeEditor, MouseTargetType } from '../../../../../editor/browser/editorBrowser.js';
@@ -265,15 +265,18 @@ export class MultibufferFileTemplate extends VirtualizedItemTemplate<Multibuffer
 	}
 
 	/**
-	 * Labels the bound file with its icon and its path relative to the workspace, in one piece rather than a name and a
-	 * dimmed folder, as a fuzzy file finder lists files.
+	 * Labels the bound file as Go to File lists files: its icon and name, then its folder relative to the workspace, dimmed.
 	 */
 	private renderLabel(): void {
 		const item = this.item.get();
 		if (!item) {
 			return;
 		}
-		this.label.element.setResource({ resource: item.resource, name: this.labelService.getUriLabel(item.resource, { relative: true }) });
+		this.label.element.setResource({
+			resource: item.resource,
+			name: basenameOrAuthority(item.resource),
+			description: this.labelService.getUriLabel(dirname(item.resource), { relative: true }),
+		});
 	}
 
 	/** Called by the binding of `item` once it released the editor. */
@@ -560,7 +563,7 @@ export class MultibufferFileBinding extends VirtualizedItemBinding<MultibufferFi
 
 		this.attachedStore.add(this.editor.onDidChangeModelContent(() => this.onDidChangeModelContent()));
 		this.attachedStore.add(runOnChange(this.template.host.matchLinesOnly, () => this.onDidChangeMatchLinesOnly()));
-		// The git diff indicators, only while the file is on screen: its quick diff runs again on every change of its repository
+		// The git diff indicators; the multibuffer keeps the quick diff of the file while it keeps its model
 		this.attachedStore.add(this.instantiationService.createInstance(MultibufferQuickDiffDecorator, this.editor, model.uri));
 
 		const findDecorations = this.findDecorations = this.editor.createDecorationsCollection();

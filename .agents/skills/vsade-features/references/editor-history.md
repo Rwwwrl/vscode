@@ -1,6 +1,6 @@
 # Editor History Picker
 
-The editor history (the list of `workbench.action.openPreviousEditorFromHistory`, which the owner runs with `space s r`) in a picker with a search input. Unlike Go to File it lists only the history, never the files of the workspace. It also lists the multibuffers: the open ones, which switch to their tab with its cursor, and the closed ones, which run their search or reference lookup again.
+The editor history (the list of `workbench.action.openPreviousEditorFromHistory`, which the owner runs with `space s r`) in a picker with a search input. Unlike Go to File it lists only the history, never the files of the workspace. It also lists the multibuffers, which Go to File leaves out (a `FORK:` hunk in `contrib/search/browser/anythingQuickAccess.ts`): the open ones, which switch to their tab with its cursor, and the closed ones, which run their search or reference lookup again.
 
 Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 
