@@ -8,7 +8,10 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 
 | The owner says | What it is | Where |
 |---|---|---|
-| top search bar, multibuffer search input | `.vsade-multibuffer-header`: a `MenuWorkbenchToolBar` (`vsade.multibuffer.headerToolbar`: Show Only Matching Lines / Show Lines Around Matches), a `ContextScopedFindInput` with Aa / ab / .* toggles, and the "N matches in M files" summary | `browser/multibuffer/multibufferEditor.ts` (`createEditor`, `createSearchInput`) |
+| top search bar, multibuffer search input | `.vsade-multibuffer-header`: a `MenuWorkbenchToolBar` (`vsade.multibuffer.headerToolbar`: Show Only Matching Lines / Show Lines Around Matches, Refresh Results), a `ContextScopedFindInput` with Aa / ab / .* toggles, and the "N matches in M files" summary | `browser/multibuffer/multibufferEditor.ts` (`createEditor`, `createSearchInput`) |
+| file filter, file search in the multibuffer | `.vsade-multibuffer-filter`: the second row of the top bar, a `FileFilterWidget` without a view ([file-filter.md](file-filter.md)), in every multibuffer. See File Filter below. | `browser/multibuffer/multibufferEditor.ts` (`createFilterInput`) |
+| refresh, reload icon | Refresh Results in the top bar. See Refresh below. | `browser/multibuffer/multibufferEditor.ts` (`refresh`) |
+| search icon | The Search icon of the activity bar (side or top) opens a new text search multibuffer on each click; `vsade.multibuffer.searchIconOpensMultibuffer` off, or a window without a folder, gives the Search view back. Commands and keys of the Search view still open it. | `browser/multibuffer/multibufferSearchIcon.ts`, `src/vs/platform/vsade/common/viewContainerClick.ts` |
 | file header | `.vsade-multibuffer-file-header`: collapse chevron, file icon, file name and its dimmed workspace-relative folder, as Go to File lists files (`ResourceLabel` name + description; multi-root `folder • path`, outside the workspace `~/...`), "N matches", Open File / Open File to the Side (`vsade.multibuffer.fileToolbar`). Draggable like an editor tab. | `browser/multibuffer/multibufferFileTemplate.ts` (`renderLabel`, `createBinding`) |
 | excerpt | The `CodeEditorWidget` of one file with hidden areas outside its excerpts. Its gutter matches the editor of the file: folding is off, but `lineDecorationsWidth` keeps the 16px of the folding controls, and `lineNumbersMinChars` is 3 as in `textEditor.ts` | `browser/multibuffer/multibufferFileTemplate.ts`, `common/multibuffer/multibufferExcerpts.ts` |
 | hidden lines row, "N hidden lines" | The separator view zone between excerpts, with expand up/down | `browser/multibuffer/multibufferFileTemplate.ts` (`.vsade-multibuffer-separator`) |
@@ -26,11 +29,12 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 | `vsade.multibuffer.find` / `findNext` / `findPrevious` / `closeFind` | Find in Multibuffer, ... | Cmd+F, Cmd+G / F3, Shift+Cmd+G / Shift+F3, Escape, inside a multibuffer |
 | `vsade.multibuffer.openFile` / `openFileToSide` | Open File, Open File to the Side | File header toolbar, editor context menu in a multibuffer |
 | `vsade.multibuffer.expandExcerptUp` / `expandExcerptDown` | Expand Excerpt Up/Down | Hidden lines row |
+| `vsade.multibuffer.refresh` | Refresh Results | Top bar toolbar, Command Palette |
 | `vsade.multibuffer.showMatchLinesOnly` / `showExcerpts` | Show Only Matching Lines / Show Lines Around Matches | Top bar toolbar |
 
 ## Settings, Colours, Context Keys
 
-- `vsade.multibuffer.contextLines` (6), `vsade.multibuffer.expandLines` (20), `vsade.multibuffer.maxResults` (5000), `vsade.multibuffer.doubleClickBehaviour` (`openFile` default, `selectWord`, `openFileToSide`).
+- `vsade.multibuffer.contextLines` (6), `vsade.multibuffer.expandLines` (20), `vsade.multibuffer.maxResults` (5000), `vsade.multibuffer.doubleClickBehaviour` (`openFile` default, `selectWord`, `openFileToSide`), `vsade.multibuffer.searchIconOpensMultibuffer` (`true`).
 - Colours (applied by a theming participant, because fork colours cannot be used from CSS without patching `vscode-known-variables.json`): `vsade.multibuffer.matchHighlightBackground` (translucent green `#2EA04366` dark, `#2EA04355` light), `vsade.multibuffer.matchHighlightBorder` (high-contrast border).
 - Context keys: `vsade.multibuffer`, `vsade.multibuffer.findVisible`, `vsade.multibuffer.findFocused`, `vsade.multibuffer.matchLinesOnly`.
 - Editor id `vsade.multibuffer.editor`, input type `vsade.multibuffer.input`.
@@ -40,13 +44,25 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 
 A text search multibuffer has an optional `MultibufferSearchScope` (`common/multibuffer/multibuffer.ts`), part of its source. `branchChanges` searches only the files of the whole branch of every repository the Branch Changes view shows ([branch-changes.md](branch-changes.md); all of them by default, submodule folders left out): committed, staged, unstaged and untracked, deleted files left out, whatever commits are selected in its History pane. The whole working tree content of those files is searched, not only the changed lines. `MultibufferTextSearch.getScopeFiles` reads the list again on each search (`BranchChangesModel.readAllChanges` of each of `IBranchChangesService.shownModels`) and passes it as `changedFileUris` to upstream's `QueryBuilder.text`, which limits the folder queries to those files. Without a git repository, without a base or without changed files the summary says so and nothing is searched. Tab title `Search Branch Changes: {query}`, input placeholder "Search the files changed on the branch".
 
+## File Filter
+
+The syntax and templates of the file filter of the views; the state belongs to the input of the multibuffer (`MultibufferEditorInput.fileFilter`), not to a view or the workspace, and `vsade.fileFilter.enabled` does not hide it. `createMultibufferFileFilter` (`multibufferFileFilter.ts`) compiles it for each run.
+
+- Workspace search: each change searches again. Excluded terms go to the search as globs (`getFileFilterExcludeGlobs`); the rest filters the results as they stream in (`MultibufferTextSearch.searchFiltered`), because globs a search includes bring back files that `.gitignore` leaves out. `maxResults` counts only the matches shown; the search goes through at most 100,000 matches in all (`MAX_UNFILTERED_RESULTS`).
+- Branch changes: filters the list of changed files before the search.
+- References: `MultibufferReferences` (`multibufferReferences.ts`) filters the files it looked up, without another lookup.
+
+## Refresh
+
+Runs the search with what is typed, or looks up the references again; the old results stay until the new ones come. Files whose matches did not change keep their editor, model and expanded lines, and collapsed files stay collapsed (`MultibufferModel.setFiles`). The symbol of a references multibuffer may have moved with edits: `locateSymbol` (`multibufferSources.ts`) takes the occurrence of its word nearest to the old line.
+
 ## Closed Multibuffers
 
-`IMultibufferService` (`common/multibuffer/multibufferService.ts`, `browser/multibuffer/multibufferService.ts`) opens every multibuffer (the commands call `openTextSearch` / `openReferences`) and tracks it. When a multibuffer closes, and for every open one when the window shuts down or reloads (a multibuffer input has no serializer), it remembers its source: the query with its Aa / ab / .* flags and its search scope, or the file and position of the symbol of a references multibuffer. `reopen` runs the search or the reference lookup again; nothing of the cursor or scroll is kept. A text search without a query is not remembered. The editor history picker lists them ([editor-history.md](editor-history.md)).
+`IMultibufferService` (`common/multibuffer/multibufferService.ts`, `browser/multibuffer/multibufferService.ts`) opens every multibuffer (the commands call `openTextSearch` / `openReferences`) and tracks it. When a multibuffer closes, and for every open one when the window shuts down or reloads (a multibuffer input has no serializer), it remembers its source: the query with its Aa / ab / .* flags and its search scope, or the file, position and word of the symbol of a references multibuffer, and the file filter of either. `reopen` runs the search or the reference lookup again; nothing of the cursor or scroll is kept. A text search without a query is not remembered. The editor history picker lists them ([editor-history.md](editor-history.md)).
 
 ## Loading Files
 
-A file loads its text model when it comes within 1.5 viewports of the viewport (`MultibufferWidget.preload`, at most 40 files off screen per pass), and its editor shows it once it scrolls into view. The `MultibufferModel` keeps every model that loaded, with its quick diff (`keepLoaded`; the quick diff recomputes on changes of its repository meanwhile), until the multibuffer has other files (`setFiles`, a new search) or its tab closes: scrolling away or switching to another tab releases nothing, so a file shown once shows again at once with its colours. As in Zed, nothing loads up front; unlike Zed, a loaded model is an open document for extensions and language servers, so the files scrolled past stay open for them while the tab is open.
+A file loads its text model when it comes within 1.5 viewports of the viewport (`MultibufferWidget.preload`, at most 40 files off screen per pass), and its editor shows it once it scrolls into view. The `MultibufferModel` keeps every model that loaded, with its quick diff (`keepLoaded`; the quick diff recomputes on changes of its repository meanwhile), until the multibuffer no longer has the file with the same matches (`setFiles`, a new search) or its tab closes: scrolling away or switching to another tab releases nothing, so a file shown once shows again at once with its colours. As in Zed, nothing loads up front; unlike Zed, a loaded model is an open document for extensions and language servers, so the files scrolled past stay open for them while the tab is open.
 
 ## Switching Back to a Multibuffer
 
@@ -61,14 +77,15 @@ The view state of the input (`IMultibufferViewState`) keeps the scroll and the f
 - `browser/multibuffer/multibufferWidget.ts`: virtualized list of file templates.
 - `browser/multibuffer/multibufferFileTemplate.ts`: file header, excerpt editor, hidden lines rows, find decorations.
 - `browser/multibuffer/multibufferQuickDiff.ts`: the git diff indicators of an excerpt editor; `common/multibuffer/multibufferQuickDiff.ts` picks the changes to show.
-- `browser/multibuffer/multibufferModel.ts`, `multibufferSources.ts` (references grouped per file), `multibufferTextSearch.ts` (workspace folders as roots, or the files of a search scope).
+- `browser/multibuffer/multibufferModel.ts`, `multibufferSources.ts` (references grouped per file), `multibufferReferences.ts`, `multibufferFileFilter.ts`, `multibufferTextSearch.ts` (workspace folders as roots, or the files of a search scope).
 - `common/multibuffer/`: ids, excerpt maths, find, search result mapping.
 - `browser/multibuffer/media/multibuffer.css`.
 
 ## Upstream Patch Points
 
+- `src/vs/workbench/browser/parts/paneCompositeBar.ts`: import and a call of `handleVsadeViewContainerClick` in `ViewContainerActivityAction.run`, for the Search icon.
 - `contrib/search/browser/anythingQuickAccess.ts`: Go to File leaves multibuffers out of its editor history picks (`isMultibufferResource`, `common/multibuffer/multibuffer.ts`); the editor history picker lists them.
 
 ## Tests
 
-`test/browser/multibuffer/multibufferWidget.test.ts` (shown/hidden lines, edits, expand, focus after switching back, dispose), `multibufferSources.test.ts`, `test/common/multibuffer/multibufferExcerpts.test.ts`, `multibufferFind.test.ts`, `multibufferQuickDiff.test.ts`, `multibufferService.test.ts` (closed list and its storage). No test covers header text or colours.
+`test/browser/multibuffer/multibufferWidget.test.ts` (shown/hidden lines, edits, expand, focus after switching back, dispose), `multibufferSources.test.ts`, `multibufferModel.test.ts` (files kept by a refresh), `multibufferTextSearch.test.ts` (file filter and limit), `test/common/multibuffer/multibufferExcerpts.test.ts`, `multibufferFind.test.ts`, `multibufferQuickDiff.test.ts`, `multibufferService.test.ts` (closed list and its storage). No test covers header text or colours.

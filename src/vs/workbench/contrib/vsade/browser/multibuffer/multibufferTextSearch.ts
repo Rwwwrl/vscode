@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { Disposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { IObservable, observableValue, transaction } from '../../../../../base/common/observable.js';
@@ -14,13 +14,21 @@ import { IConfigurationService } from '../../../../../platform/configuration/com
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import { QueryBuilder } from '../../../../services/search/common/queryBuilder.js';
-import { ISearchService } from '../../../../services/search/common/search.js';
+import { IFileMatch, ISearchService, ITextQuery, isFileMatch, resultIsMatch } from '../../../../services/search/common/search.js';
 import { hasModifiedSide, withoutRepositoryRoots } from '../../common/branchChanges/branchChanges.js';
-import { IMultibufferTextQuery, MultibufferSearchScope, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
+import { getFileFilterExcludeGlobs, IFileFilterState } from '../../common/fileFilter/fileFilter.js';
+import { IMultibufferTextQuery, isSameMultibufferTextQuery, MultibufferSearchScope, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
 import { mapTextSearchResults } from '../../common/multibuffer/multibufferSearchResults.js';
 import { BranchChangesState } from '../branchChanges/branchChangesModel.js';
 import { IBranchChangesService } from '../branchChanges/branchChangesService.js';
+import { createMultibufferFileFilter, IMultibufferFileFilter } from './multibufferFileFilter.js';
 import { MultibufferModel } from './multibufferModel.js';
+
+/**
+ * The most matches a search with a file filter goes through, those in files the filter hides among them, so that a common
+ * word with a filter that hides nearly every file ends in good time. A higher `vsade.multibuffer.maxResults` raises it.
+ */
+const MAX_UNFILTERED_RESULTS = 100_000;
 
 /** The title of a text search multibuffer, which tells its query and what it searches. */
 export function getTextSearchTitle(query: IMultibufferTextQuery, scope: MultibufferSearchScope | undefined): string {
@@ -52,10 +60,12 @@ export class MultibufferTextSearch extends Disposable {
 
 	/**
 	 * @param scope The files it searches; the whole workspace when undefined.
+	 * @param _fileFilter The file filter input, which leaves out files of those.
 	 */
 	constructor(
 		private readonly model: MultibufferModel,
 		readonly scope: MultibufferSearchScope | undefined,
+		private _fileFilter: IFileFilterState,
 		@ISearchService private readonly searchService: ISearchService,
 		@IWorkspaceContextService private readonly workspaceContextService: IWorkspaceContextService,
 		@IConfigurationService private readonly configurationService: IConfigurationService,
@@ -67,7 +77,18 @@ export class MultibufferTextSearch extends Disposable {
 		this._register(toDisposable(() => this.running?.dispose(true)));
 	}
 
+	get fileFilter(): IFileFilterState {
+		return this._fileFilter;
+	}
+
+	/** Searches again for the same query in the files that pass `fileFilter`. */
+	setFileFilter(fileFilter: IFileFilterState): Promise<void> {
+		this._fileFilter = fileFilter;
+		return this.run(this._query.get());
+	}
+
 	async run(query: IMultibufferTextQuery): Promise<void> {
+		const isSameQuery = isSameMultibufferTextQuery(query, this._query.get());
 		this.running?.dispose(true);
 		const cts = this.running = new CancellationTokenSource();
 		const contextLines = this.configurationService.getValue<number>(MultibufferSettingId.ContextLines) ?? 6;
@@ -87,7 +108,8 @@ export class MultibufferTextSearch extends Disposable {
 
 		const folders = this.workspaceContextService.getWorkspace().folders.map(folder => folder.uri);
 		try {
-			const scopeFiles = this.scope ? await this.getScopeFiles(this.scope) : undefined;
+			const filter = createMultibufferFileFilter(this._fileFilter, this.configurationService, this.workspaceContextService);
+			const scopeFiles = this.scope ? await this.getScopeFiles(this.scope, filter) : undefined;
 			if (cts.token.isCancellationRequested) {
 				return;
 			}
@@ -99,6 +121,9 @@ export class MultibufferTextSearch extends Disposable {
 				});
 				return;
 			}
+			const maxResults = this.configurationService.getValue<number>(MultibufferSettingId.MaxResults) ?? 5000;
+			const resultFilter = scopeFiles ? undefined : filter;
+			const excludeGlobs = resultFilter ? getFileFilterExcludeGlobs(resultFilter.query) : [];
 			const textQuery = this.queryBuilder.text({
 				pattern: query.pattern,
 				isRegExp: query.isRegExp,
@@ -106,19 +131,22 @@ export class MultibufferTextSearch extends Disposable {
 				isWordMatch: query.isWordMatch,
 			}, folders, {
 				_reason: 'vsade.multibuffer',
-				maxResults: this.configurationService.getValue<number>(MultibufferSettingId.MaxResults) ?? 5000,
+				maxResults: resultFilter ? Math.max(maxResults, MAX_UNFILTERED_RESULTS) : maxResults,
 				changedFileUris: scopeFiles?.files,
+				...(excludeGlobs.length ? { excludePattern: [{ pattern: excludeGlobs }], ignoreGlobCase: true } : undefined),
 			});
-			const complete = await this.searchService.textSearch(textQuery, cts.token);
+			const complete = resultFilter
+				? await this.searchFiltered(textQuery, resultFilter, maxResults, cts.token)
+				: await this.searchService.textSearch(textQuery, cts.token);
 			if (cts.token.isCancellationRequested) {
 				return;
 			}
 			const files = mapTextSearchResults(complete.results);
 			transaction(tx => {
-				this.model.setFiles(files, contextLines, tx);
+				this.model.setFiles(files, contextLines, tx, isSameQuery);
 				this.model.limitHit.set(!!complete.limitHit, tx);
 				this.model.message.set(files.length === 0
-					? (folders.length === 0 && !scopeFiles ? localize('multibuffer.noFolder', "Open a folder to search in.") : localize('multibuffer.noResults', "No results found."))
+					? (folders.length === 0 && !scopeFiles ? localize('multibuffer.noFolder', "Open a folder to search in.") : filter ? localize('multibuffer.noFilteredResults', "No results found in the files that match the filter.") : localize('multibuffer.noResults', "No results found."))
 					: undefined, tx);
 				this.model.isLoading.set(false, tx);
 			});
@@ -139,7 +167,40 @@ export class MultibufferTextSearch extends Disposable {
 		}
 	}
 
-	private async getScopeFiles(scope: MultibufferSearchScope): Promise<ScopeFiles> {
+	/**
+	 * Searches for the matches in the files that `filter` shows, up to `maxResults` of them. The filter applies to the
+	 * results rather than to the search, whose own include patterns would bring back files that `.gitignore` leaves out.
+	 */
+	private async searchFiltered(textQuery: ITextQuery, filter: IMultibufferFileFilter, maxResults: number, token: CancellationToken): Promise<{ results: IFileMatch[]; limitHit: boolean }> {
+		const results: IFileMatch[] = [];
+		let count = 0;
+		const enough = new CancellationTokenSource(token);
+		try {
+			const complete = await this.searchService.textSearch(textQuery, enough.token, item => {
+				if (count >= maxResults || !isFileMatch(item) || !filter.matches(item.resource)) {
+					return;
+				}
+				results.push(item);
+				for (const result of item.results ?? []) {
+					count += resultIsMatch(result) ? result.rangeLocations.length : 0;
+				}
+				if (count >= maxResults) {
+					enough.cancel();
+				}
+			});
+			return { results, limitHit: !!complete.limitHit || count >= maxResults };
+		} catch (error) {
+			// The search it ended itself has all the results it needs
+			if (count >= maxResults && !token.isCancellationRequested) {
+				return { results, limitHit: true };
+			}
+			throw error;
+		} finally {
+			enough.dispose();
+		}
+	}
+
+	private async getScopeFiles(scope: MultibufferSearchScope, filter: IMultibufferFileFilter | undefined): Promise<ScopeFiles> {
 		switch (scope) {
 			case MultibufferSearchScope.BranchChanges: {
 				const models = this.branchChangesService.shownModels.get();
@@ -161,8 +222,12 @@ export class MultibufferTextSearch extends Disposable {
 					};
 				}
 				// A deleted file has no text to search
-				const files = changes.flatMap(modelChanges => modelChanges ?? []).filter(hasModifiedSide).map(change => change.uri);
-				return files.length > 0 ? { kind: 'files', files } : { kind: 'message', message: localize('multibuffer.branchChanges.noChanges', "The branch has no changed files.") };
+				const files = changes.map(modelChanges => (modelChanges ?? []).filter(hasModifiedSide).map(change => change.uri));
+				if (files.every(modelFiles => !modelFiles.length)) {
+					return { kind: 'message', message: localize('multibuffer.branchChanges.noChanges', "The branch has no changed files.") };
+				}
+				const shownFiles = filter ? files.flatMap((modelFiles, index) => modelFiles.filter(file => filter.matches(file, models[index].root))) : files.flat();
+				return shownFiles.length > 0 ? { kind: 'files', files: shownFiles } : { kind: 'message', message: localize('multibuffer.branchChanges.noFilteredChanges', "The branch has no changed files that match the filter.") };
 			}
 		}
 	}

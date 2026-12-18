@@ -15,7 +15,7 @@ import { Codicon } from '../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { KeyCode } from '../../../../../base/common/keyCodes.js';
 import { Disposable, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { autorun, derived, derivedOpts, IObservable, observableValue } from '../../../../../base/common/observable.js';
+import { autorun, constObservable, derived, derivedOpts, IObservable, observableValue } from '../../../../../base/common/observable.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
@@ -24,7 +24,7 @@ import { IContextViewService } from '../../../../../platform/contextview/browser
 import { observableConfigValue } from '../../../../../platform/observable/common/platformObservableUtils.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { defaultInputBoxStyles, defaultToggleStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
-import { FileFilterActiveContext, FileFilterInputFocusContext, FileFilterSettingId, FileFilterViewContext, equalsFileFilter, getFileFilterStorageKey, getUnknownFileFilterTemplates, IFileFilterQuery, IFileFilterState, parseFileFilter, readFileFilterState } from '../../common/fileFilter/fileFilter.js';
+import { EMPTY_FILE_FILTER_STATE, FileFilterActiveContext, FileFilterInputFocusContext, FileFilterSettingId, FileFilterViewContext, equalsFileFilter, getFileFilterStorageKey, getUnknownFileFilterTemplates, IFileFilterQuery, IFileFilterState, parseFileFilter, readFileFilterState } from '../../common/fileFilter/fileFilter.js';
 import { compileFileFilterTemplates } from '../../common/fileFilter/fileFilterTemplates.js';
 
 /** How long typing pauses before the filter applies. */
@@ -55,7 +55,8 @@ export function getFileFilterWidget(viewId: string): FileFilterWidget | undefine
 
 /**
  * The input on top of a view that shows only the files whose relative path matches it. It remembers its text and
- * fuzzy toggle per view in the workspace, and hides itself while `vsade.fileFilter.enabled` is off.
+ * fuzzy toggle per view in the workspace, and hides itself while `vsade.fileFilter.enabled` is off. Outside of a view,
+ * such as in a multibuffer, it has no `viewId`: it always shows, and its owner keeps its state.
  */
 export class FileFilterWidget extends Disposable {
 
@@ -68,7 +69,9 @@ export class FileFilterWidget extends Disposable {
 	private readonly clearAction: Action;
 	private readonly applyScheduler: RunOnceScheduler;
 
-	private readonly state = observableValue<IFileFilterState>(this, { text: '', fuzzy: false });
+	private readonly _state = observableValue<IFileFilterState>(this, EMPTY_FILE_FILTER_STATE);
+	/** The text and the toggle that apply. */
+	readonly state: IObservable<IFileFilterState> = this._state;
 	private readonly enabled: IObservable<boolean>;
 
 	/** The warning of the view, such as that the results were cut off. */
@@ -90,7 +93,7 @@ export class FileFilterWidget extends Disposable {
 	private readonly activeContext: IContextKey<boolean>;
 
 	constructor(
-		readonly viewId: string,
+		readonly viewId: string | undefined,
 		readonly viewElement: HTMLElement,
 		@IContextKeyService contextKeyService: IContextKeyService,
 		@IContextViewService contextViewService: IContextViewService,
@@ -130,7 +133,7 @@ export class FileFilterWidget extends Disposable {
 		this._register(focusTracker.onDidFocus(() => this.inputFocusContext.set(true)));
 		this._register(focusTracker.onDidBlur(() => this.inputFocusContext.set(false)));
 
-		this.enabled = observableConfigValue(FileFilterSettingId.Enabled, true, configurationService);
+		this.enabled = viewId === undefined ? constObservable(true) : observableConfigValue(FileFilterSettingId.Enabled, true, configurationService);
 		const templatesValue = observableConfigValue<unknown>(FileFilterSettingId.Templates, undefined, configurationService);
 		const templates = derived(this, reader => compileFileFilterTemplates(templatesValue.read(reader)));
 		this.query = derivedOpts({ owner: this, equalsFn: equalsFileFilter }, reader => {
@@ -139,10 +142,12 @@ export class FileFilterWidget extends Disposable {
 		});
 
 		// Restore before listening, so restoring does not write back
-		const restored = readFileFilterState(this.storageService.get(getFileFilterStorageKey(viewId), StorageScope.WORKSPACE));
-		this.inputBox.value = restored.text;
-		this.fuzzyAction.checked = restored.fuzzy;
-		this.state.set(restored, undefined);
+		if (viewId !== undefined) {
+			const restored = readFileFilterState(this.storageService.get(getFileFilterStorageKey(viewId), StorageScope.WORKSPACE));
+			this.inputBox.value = restored.text;
+			this.fuzzyAction.checked = restored.fuzzy;
+			this._state.set(restored, undefined);
+		}
 		this.updateControls();
 
 		this._register(autorun(reader => {
@@ -206,6 +211,14 @@ export class FileFilterWidget extends Disposable {
 		}
 	}
 
+	/** Shows `state`, such as that of another multibuffer, in place of what was typed. */
+	setState(state: IFileFilterState): void {
+		this.inputBox.value = state.text;
+		this.fuzzyAction.checked = state.fuzzy;
+		this.applyScheduler.cancel();
+		this.apply();
+	}
+
 	/** Shows a warning on the input, such as that the results were cut off; `undefined` removes it. */
 	setWarning(message: string | undefined): void {
 		this.viewWarning = message;
@@ -242,8 +255,11 @@ export class FileFilterWidget extends Disposable {
 		if (current.text === state.text && current.fuzzy === state.fuzzy) {
 			return;
 		}
-		this.state.set(state, undefined);
+		this._state.set(state, undefined);
 		this.updateControls();
+		if (this.viewId === undefined) {
+			return;
+		}
 		if (state.text || state.fuzzy) {
 			this.storageService.store(getFileFilterStorageKey(this.viewId), JSON.stringify(state), StorageScope.WORKSPACE, StorageTarget.MACHINE);
 		} else {

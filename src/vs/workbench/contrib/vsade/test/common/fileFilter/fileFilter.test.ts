@@ -4,9 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { match } from '../../../../../../base/common/glob.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
-import { equalsFileFilter, getFileFilterEmptiedFolders, getFileFilterExpandedFolders, getFileFilterPath, getFileFilterSearchPattern, getUnknownFileFilterTemplates, isFileFilterExcludeOnly, isFileFilterNamedFolder, matchesFileFilter, parseFileFilter, readFileFilterState } from '../../../common/fileFilter/fileFilter.js';
+import { equalsFileFilter, getFileFilterEmptiedFolders, getFileFilterExcludeGlobs, getFileFilterExpandedFolders, getFileFilterPath, getFileFilterSearchPattern, getUnknownFileFilterTemplates, isFileFilterExcludeOnly, isFileFilterNamedFolder, matchesFileFilter, parseFileFilter, readFileFilterState } from '../../../common/fileFilter/fileFilter.js';
 import { compileFileFilterTemplates } from '../../../common/fileFilter/fileFilterTemplates.js';
 
 suite('File Filter', () => {
@@ -24,6 +25,16 @@ suite('File Filter', () => {
 		const query = parseFileFilter(text, fuzzy);
 		return query ? paths.filter(path => matchesFileFilter(query, path)) : paths;
 	}
+
+	test('gives a search globs that exclude only files the filter excludes', () => {
+		const query = parseFileFilter('!engine/models !tests/ !set !/base !a*b engine', false)!;
+		const globs = getFileFilterExcludeGlobs(query);
+		const excluded = [...paths, 'atests.md'].filter(path => globs.some(glob => match(glob, path)));
+		assert.deepStrictEqual({ globs, excluded }, {
+			globs: ['**/*engine/models*', '**/*engine/models*/**', '**/*tests/**', '**/*set*', '**/*set*/**'],
+			excluded: ['cvat/engine/models.py', 'cvat/engine/tests/test_models.py', 'cvat/apps/billing/settings.py', 'billing/settings/base.py'],
+		});
+	});
 
 	test('parses terms, exclusions and separators', () => {
 		assert.deepStrictEqual([

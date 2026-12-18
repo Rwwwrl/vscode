@@ -3,10 +3,12 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { equals } from '../../../../../base/common/arrays.js';
 import { Disposable, DisposableMap, IDisposable } from '../../../../../base/common/lifecycle.js';
+import { ResourceMap } from '../../../../../base/common/map.js';
 import { IObservable, ISettableObservable, ITransaction, observableValue } from '../../../../../base/common/observable.js';
 import { URI } from '../../../../../base/common/uri.js';
-import { IRange } from '../../../../../editor/common/core/range.js';
+import { IRange, Range } from '../../../../../editor/common/core/range.js';
 import { ISelection } from '../../../../../editor/common/core/selection.js';
 import { IMultibufferFileMatches } from '../../common/multibuffer/multibuffer.js';
 import { computeExcerpts, IMultibufferExcerpt } from '../../common/multibuffer/multibufferExcerpts.js';
@@ -89,11 +91,39 @@ export class MultibufferModel extends Disposable {
 		this.matchCount = this._items.map(items => items.reduce((sum, item) => sum + item.matches.length, 0));
 	}
 
-	/** Replaces all files at once, such as with the results of a new search. */
-	setFiles(files: readonly IMultibufferFileMatches[], contextLines: number, tx: ITransaction | undefined): void {
-		this._items.set(createItems(files, contextLines), tx);
-		// None of the files it had is one of the new ones
-		this.loadedFiles.clearAndDisposeAll();
+	/**
+	 * Replaces all files at once, such as with the results of a new search. A file with the same matches as before stays
+	 * as it is, with its editor, its model and the lines it was expanded by.
+	 *
+	 * @param keepCollapsed Whether the collapsed files stay collapsed, such as when the same search runs again; else all
+	 * files are expanded.
+	 */
+	setFiles(files: readonly IMultibufferFileMatches[], contextLines: number, tx: ITransaction | undefined, keepCollapsed = false): void {
+		const previous = new ResourceMap<MultibufferFileItem>();
+		for (const item of this._items.get()) {
+			previous.set(item.resource, item);
+		}
+		const items = createItems(files, contextLines).map(item => {
+			const before = previous.get(item.resource);
+			if (before && equals(before.matches, item.matches, Range.equalsRange)) {
+				if (!keepCollapsed) {
+					before.collapsed.set(false, tx);
+				}
+				return before;
+			}
+			if (before && keepCollapsed) {
+				item.collapsed.set(before.collapsed.get(), tx);
+			}
+			return item;
+		});
+		this._items.set(items, tx);
+
+		const kept = new Set(items);
+		for (const item of [...this.loadedFiles.keys()]) {
+			if (!kept.has(item)) {
+				this.loadedFiles.deleteAndDispose(item);
+			}
+		}
 	}
 
 	/** Whether the text model of `item` loaded, or is loading. */

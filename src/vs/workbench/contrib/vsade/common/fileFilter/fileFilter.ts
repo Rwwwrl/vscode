@@ -54,6 +54,9 @@ export interface IFileFilterState {
 	readonly fuzzy: boolean;
 }
 
+/** The state of a file filter input that filters nothing. */
+export const EMPTY_FILE_FILTER_STATE: IFileFilterState = { text: '', fuzzy: false };
+
 function normalizeTerm(term: string): string {
 	return term.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
 }
@@ -218,6 +221,18 @@ export function getFileFilterSearchPattern(query: IFileFilterQuery): string | un
 	return longest;
 }
 
+/**
+ * Globs that a text search can exclude ahead of `matchesFileFilter`, so that it skips files the query excludes anyway:
+ * they match only excluded paths, though not all of them. The included terms have no globs, as the globs a search
+ * includes bring back the files that `.gitignore` leaves out.
+ */
+export function getFileFilterExcludeGlobs(query: IFileFilterQuery): string[] {
+	return query.exclude
+		// Left to `matchesFileFilter`: terms tied to the start of a name, and characters that mean something in a glob
+		.filter(term => !term.startsWith('/') && !/[*?{}[\]!]/.test(term))
+		.flatMap(term => term.endsWith('/') ? [`**/*${term}**`] : [`**/*${term}*`, `**/*${term}*/**`]);
+}
+
 function equalsTemplate(a: IFileFilterTemplate, b: IFileFilterTemplate): boolean {
 	return a.id === b.id;
 }
@@ -254,14 +269,19 @@ export function getFileFilterPath(resource: URI, workspaceFolder: URI | undefine
 export function readFileFilterState(raw: string | undefined): IFileFilterState {
 	if (raw) {
 		try {
-			const value: unknown = JSON.parse(raw);
-			if (value && typeof value === 'object') {
-				const { text, fuzzy } = value as Partial<Record<keyof IFileFilterState, unknown>>;
-				return { text: typeof text === 'string' ? text : '', fuzzy: fuzzy === true };
-			}
+			return toFileFilterState(JSON.parse(raw));
 		} catch {
 			// a broken value is an empty filter
 		}
 	}
-	return { text: '', fuzzy: false };
+	return EMPTY_FILE_FILTER_STATE;
+}
+
+/** The filter state that `value`, such as one parsed from storage, holds. */
+export function toFileFilterState(value: unknown): IFileFilterState {
+	if (value && typeof value === 'object') {
+		const { text, fuzzy } = value as Partial<Record<keyof IFileFilterState, unknown>>;
+		return { text: typeof text === 'string' ? text : '', fuzzy: fuzzy === true };
+	}
+	return EMPTY_FILE_FILTER_STATE;
 }

@@ -10,12 +10,14 @@ import { SyncDescriptor } from '../../../../../platform/instantiation/common/des
 import { InstantiationType, registerSingleton } from '../../../../../platform/instantiation/common/extensions.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../../browser/editor.js';
+import { registerWorkbenchContribution2, WorkbenchPhase } from '../../../../common/contributions.js';
 import { EditorExtensions } from '../../../../common/editor.js';
 import { MultibufferDoubleClickBehaviour, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
 import { IMultibufferService } from '../../common/multibuffer/multibufferService.js';
-import { CloseFindInMultibufferAction, ExpandExcerptDownAction, ExpandExcerptUpAction, FindInMultibufferAction, FindNextInMultibufferAction, FindPreviousInMultibufferAction, FindReferencesInMultibufferAction, OpenMultibufferFileAction, OpenMultibufferFileToSideAction, registerMultibufferFindImplementations, SearchBranchChangesInMultibufferAction, SearchInMultibufferAction, ShowExcerptsAction, ShowMatchLinesOnlyAction } from './multibufferActions.js';
+import { CloseFindInMultibufferAction, ExpandExcerptDownAction, ExpandExcerptUpAction, FindInMultibufferAction, FindNextInMultibufferAction, FindPreviousInMultibufferAction, FindReferencesInMultibufferAction, OpenMultibufferFileAction, OpenMultibufferFileToSideAction, RefreshMultibufferAction, registerMultibufferFindImplementations, SearchBranchChangesInMultibufferAction, SearchInMultibufferAction, ShowExcerptsAction, ShowMatchLinesOnlyAction } from './multibufferActions.js';
 import { MultibufferEditor } from './multibufferEditor.js';
 import { MultibufferEditorInput } from './multibufferEditorInput.js';
+import { MultibufferSearchIconContribution } from './multibufferSearchIcon.js';
 import { MultibufferService } from './multibufferService.js';
 import './multibufferColors.js';
 
@@ -26,6 +28,8 @@ Registry.as<IEditorPaneRegistry>(EditorExtensions.EditorPane).registerEditorPane
 );
 
 registerSingleton(IMultibufferService, MultibufferService, InstantiationType.Delayed);
+
+registerWorkbenchContribution2(MultibufferSearchIconContribution.ID, MultibufferSearchIconContribution, WorkbenchPhase.AfterRestored);
 
 registerAction2(FindReferencesInMultibufferAction);
 registerAction2(SearchInMultibufferAction);
@@ -41,6 +45,7 @@ registerAction2(ExpandExcerptUpAction);
 registerAction2(ExpandExcerptDownAction);
 registerAction2(ShowMatchLinesOnlyAction);
 registerAction2(ShowExcerptsAction);
+registerAction2(RefreshMultibufferAction);
 
 Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
 	id: 'vsade.multibuffer',
@@ -66,6 +71,11 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			default: 5000,
 			minimum: 1,
 			markdownDescription: localize('multibuffer.maxResults', "The most matches a text search multibuffer shows."),
+		},
+		[MultibufferSettingId.SearchIconOpensMultibuffer]: {
+			type: 'boolean',
+			default: true,
+			markdownDescription: localize('multibuffer.searchIconOpensMultibuffer', "Controls whether the Search icon of the activity bar opens a new multibuffer that searches the workspace, instead of the Search view. The command that shows the Search view is not affected."),
 		},
 		[MultibufferSettingId.DoubleClickBehaviour]: {
 			type: 'string',

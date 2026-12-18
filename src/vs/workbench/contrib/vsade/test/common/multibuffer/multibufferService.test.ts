@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
-import { MultibufferSearchScope } from '../../../common/multibuffer/multibuffer.js';
+import { isSameMultibufferSource, MultibufferSearchScope, MultibufferSource } from '../../../common/multibuffer/multibuffer.js';
 import { addClosedMultibuffer, deserializeClosedMultibuffers, IClosedMultibuffer, MAX_CLOSED_MULTIBUFFERS, serializeClosedMultibuffers } from '../../../common/multibuffer/multibufferService.js';
 
 function search(pattern: string, lastActive: number, isCaseSensitive = false): IClosedMultibuffer {
@@ -50,7 +50,9 @@ suite('Multibuffer Closed Multibuffers', () => {
 	});
 
 	test('stores and reads back the closed multibuffers, without the entries it cannot read', () => {
-		const closed = [searchBranchChanges('money', 3), search('money', 2, true), references(4, 1)];
+		const symbol = references(4, 1);
+		const filtered = (entry: IClosedMultibuffer): IClosedMultibuffer => ({ ...entry, source: { ...entry.source, fileFilter: { text: 'engine !tests', fuzzy: true } } });
+		const closed = [searchBranchChanges('money', 3), search('money', 2, true), filtered(search('money', 2)), symbol, filtered(symbol)];
 		const stored = JSON.parse(serializeClosedMultibuffers(closed));
 		const raw = JSON.stringify([
 			...stored,
@@ -61,5 +63,15 @@ suite('Multibuffer Closed Multibuffers', () => {
 		]);
 		assert.deepStrictEqual(deserializeClosedMultibuffers(raw), closed);
 		assert.deepStrictEqual([deserializeClosedMultibuffers(undefined), deserializeClosedMultibuffers('not json')], [[], []]);
+	});
+
+	test('tells multibuffers apart by their file filter', () => {
+		const withFilter = (text: string, fuzzy = false): MultibufferSource => ({ ...search('money', 1).source, fileFilter: { text, fuzzy } });
+		assert.deepStrictEqual([
+			isSameMultibufferSource(withFilter('engine'), withFilter('engine')),
+			isSameMultibufferSource(withFilter('engine'), withFilter('tests')),
+			isSameMultibufferSource(withFilter('engine'), withFilter('engine', true)),
+			isSameMultibufferSource(withFilter('engine'), search('money', 1).source),
+		], [true, false, false, false]);
 	});
 });
