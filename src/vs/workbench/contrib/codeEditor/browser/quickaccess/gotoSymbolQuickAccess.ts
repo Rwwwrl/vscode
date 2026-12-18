@@ -39,6 +39,8 @@ import { ChatOutline, IChatWidget, IChatWidgetService } from '../../../chat/brow
 import { ISymbolVariableEntry } from '../../../chat/common/attachments/chatVariableEntries.js';
 import { isRequestVM } from '../../../chat/common/model/chatViewModel.js';
 import { IEditorGroupsService } from '../../../../services/editor/common/editorGroupsService.js';
+// FORK: vsade.symbols.useOutlineFilter hides the symbol kinds the Outline hides
+import { filterDocumentSymbolsByOutline } from '../../../vsade/browser/symbolFilter/symbolFilter.js';
 
 /**
  * A single navigable entry backing the "no text editor" symbol picks (chat
@@ -165,6 +167,11 @@ export class GotoSymbolQuickAccessProvider extends AbstractGotoSymbolQuickAccess
 			}
 		}
 		return picks;
+	}
+
+	// FORK: vsade.symbols.useOutlineFilter hides the symbol kinds the Outline hides
+	protected override async getDocumentSymbols(document: ITextModel, token: CancellationToken): Promise<DocumentSymbol[]> {
+		return filterDocumentSymbolsByOutline(this.configurationService, await super.getDocumentSymbols(document, token), document);
 	}
 
 	//#endregion
