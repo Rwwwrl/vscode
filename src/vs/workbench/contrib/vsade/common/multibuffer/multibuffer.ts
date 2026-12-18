@@ -9,6 +9,7 @@ import { IPosition } from '../../../../../editor/common/core/position.js';
 import { IRange } from '../../../../../editor/common/core/range.js';
 import { MenuId } from '../../../../../platform/actions/common/actions.js';
 import { RawContextKey } from '../../../../../platform/contextkey/common/contextkey.js';
+import { IFileFilterState } from '../fileFilter/fileFilter.js';
 
 /** The editor pane of a multibuffer: excerpts of many files in one scroll. */
 export const MULTIBUFFER_EDITOR_ID = 'vsade.multibuffer.editor';
@@ -53,6 +54,7 @@ export const enum MultibufferCommandId {
 	ExpandExcerptDown = 'vsade.multibuffer.expandExcerptDown',
 	ShowMatchLinesOnly = 'vsade.multibuffer.showMatchLinesOnly',
 	ShowExcerpts = 'vsade.multibuffer.showExcerpts',
+	Refresh = 'vsade.multibuffer.refresh',
 }
 
 export const enum MultibufferSettingId {
@@ -60,6 +62,7 @@ export const enum MultibufferSettingId {
 	ExpandLines = 'vsade.multibuffer.expandLines',
 	MaxResults = 'vsade.multibuffer.maxResults',
 	DoubleClickBehaviour = 'vsade.multibuffer.doubleClickBehaviour',
+	SearchIconOpensMultibuffer = 'vsade.multibuffer.searchIconOpensMultibuffer',
 }
 
 /** What double-clicking a line of an excerpt does. */
@@ -99,6 +102,13 @@ export interface IMultibufferTextQuery {
 	readonly isWordMatch: boolean;
 }
 
+export function isSameMultibufferTextQuery(a: IMultibufferTextQuery, b: IMultibufferTextQuery): boolean {
+	return a.pattern === b.pattern
+		&& a.isRegExp === b.isRegExp
+		&& a.isCaseSensitive === b.isCaseSensitive
+		&& a.isWordMatch === b.isWordMatch;
+}
+
 /** The files a text search multibuffer searches, when not the whole workspace. */
 export const enum MultibufferSearchScope {
 	/** The files changed on the current branch, as the Branch Changes view shows them for the whole branch. */
@@ -116,21 +126,22 @@ export interface IMultibufferReferencesOrigin {
 	readonly position: IPosition;
 	/** The title of the multibuffer, which names the symbol. */
 	readonly title: string;
+	/** The symbol itself, by which it is found again once edits moved it away from `position`. */
+	readonly word?: string;
 }
 
 /** What a multibuffer shows, by which it can be opened again once it was closed: by searching or looking it up again. */
 export type MultibufferSource =
-	| { readonly kind: 'textSearch'; readonly query: IMultibufferTextQuery; readonly scope?: MultibufferSearchScope }
-	| { readonly kind: 'references'; readonly origin: IMultibufferReferencesOrigin };
+	| { readonly kind: 'textSearch'; readonly query: IMultibufferTextQuery; readonly scope?: MultibufferSearchScope; readonly fileFilter?: IFileFilterState }
+	| { readonly kind: 'references'; readonly origin: IMultibufferReferencesOrigin; readonly fileFilter?: IFileFilterState };
 
 /** Whether `a` and `b` open the same multibuffer. */
 export function isSameMultibufferSource(a: MultibufferSource, b: MultibufferSource): boolean {
+	if (a.fileFilter?.text !== b.fileFilter?.text || a.fileFilter?.fuzzy !== b.fileFilter?.fuzzy) {
+		return false;
+	}
 	if (a.kind === 'textSearch' && b.kind === 'textSearch') {
-		return a.scope === b.scope
-			&& a.query.pattern === b.query.pattern
-			&& a.query.isRegExp === b.query.isRegExp
-			&& a.query.isCaseSensitive === b.query.isCaseSensitive
-			&& a.query.isWordMatch === b.query.isWordMatch;
+		return a.scope === b.scope && isSameMultibufferTextQuery(a.query, b.query);
 	}
 	if (a.kind === 'references' && b.kind === 'references') {
 		return isEqual(a.origin.resource, b.origin.resource)

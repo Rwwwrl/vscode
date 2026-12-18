@@ -8,11 +8,12 @@ import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { Range } from '../../../../../../editor/common/core/range.js';
 import { LocationLink } from '../../../../../../editor/common/languages.js';
-import { groupLocationsByFile } from '../../../browser/multibuffer/multibufferSources.js';
+import { createTextModel } from '../../../../../../editor/test/common/testTextModel.js';
+import { groupLocationsByFile, locateSymbol } from '../../../browser/multibuffer/multibufferSources.js';
 
 suite('Multibuffer Sources', () => {
 
-	ensureNoDisposablesAreLeakedInTestSuite();
+	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 
 	test('groups references by file, in the order of their paths and lines, without duplicates', () => {
 		const a = URI.file('/workspace/a.ts');
@@ -36,5 +37,15 @@ suite('Multibuffer Sources', () => {
 			],
 			locations: [b, a, a, b, a].map(uri => uri.toString()),
 		});
+	});
+
+	test('finds a symbol again after edits moved it', () => {
+		const model = disposables.add(createTextModel(['foo()', '', 'fooBar()', 'const foo = 1;', 'foo()'].join('\n')));
+		assert.deepStrictEqual([
+			locateSymbol(model, { lineNumber: 4, column: 8 }, 'foo'),
+			locateSymbol(model, { lineNumber: 3, column: 2 }, 'foo'),
+			locateSymbol(model, { lineNumber: 3, column: 2 }, 'gone'),
+			locateSymbol(model, { lineNumber: 90, column: 2 }, undefined),
+		].map(position => position.toString()), ['(4,8)', '(4,7)', '(3,2)', '(5,6)']);
 	});
 });

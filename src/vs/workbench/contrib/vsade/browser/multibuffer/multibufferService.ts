@@ -15,11 +15,13 @@ import { INotificationService } from '../../../../../platform/notification/commo
 import { IStorageService, StorageScope, StorageTarget, WillSaveStateReason } from '../../../../../platform/storage/common/storage.js';
 import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { IEditorService, PreferredGroup } from '../../../../services/editor/common/editorService.js';
+import { EMPTY_FILE_FILTER_STATE } from '../../common/fileFilter/fileFilter.js';
 import { IMultibufferFileMatches, IMultibufferReferencesOrigin, IMultibufferTextQuery, isSameMultibufferSource, MultibufferSearchScope, MultibufferSettingId, MultibufferSource } from '../../common/multibuffer/multibuffer.js';
 import { addClosedMultibuffer, deserializeClosedMultibuffers, IClosedMultibuffer, IMultibufferService, MULTIBUFFER_CLOSED_STORAGE_KEY, serializeClosedMultibuffers } from '../../common/multibuffer/multibufferService.js';
 import { MultibufferEditorInput } from './multibufferEditorInput.js';
 import { MultibufferModel } from './multibufferModel.js';
-import { findReferencesByFile } from './multibufferSources.js';
+import { MultibufferReferences } from './multibufferReferences.js';
+import { findReferencesOfOrigin } from './multibufferSources.js';
 import { getTextSearchTitle, MultibufferTextSearch } from './multibufferTextSearch.js';
 
 export class MultibufferService extends Disposable implements IMultibufferService {
@@ -67,9 +69,9 @@ export class MultibufferService extends Disposable implements IMultibufferServic
 		return this.configurationService.getValue<number>(MultibufferSettingId.ContextLines) ?? 6;
 	}
 
-	async openTextSearch(query: IMultibufferTextQuery, group?: PreferredGroup, scope?: MultibufferSearchScope): Promise<void> {
+	async openTextSearch(query: IMultibufferTextQuery, group?: PreferredGroup, scope?: MultibufferSearchScope, fileFilter = EMPTY_FILE_FILTER_STATE): Promise<void> {
 		const model = new MultibufferModel(getTextSearchTitle(query, scope), [], this.contextLines);
-		const search = this.instantiationService.createInstance(MultibufferTextSearch, model, scope);
+		const search = this.instantiationService.createInstance(MultibufferTextSearch, model, scope, fileFilter);
 		const input = new MultibufferEditorInput(model, search);
 		// The search starts before the editor opens, which then shows its query and focuses its results
 		const running = query.pattern ? search.run(query) : undefined;
@@ -78,8 +80,10 @@ export class MultibufferService extends Disposable implements IMultibufferServic
 		await running;
 	}
 
-	async openReferences(origin: IMultibufferReferencesOrigin, files: readonly IMultibufferFileMatches[], group?: PreferredGroup): Promise<void> {
-		const input = new MultibufferEditorInput(new MultibufferModel(origin.title, files, this.contextLines), undefined, origin);
+	async openReferences(origin: IMultibufferReferencesOrigin, files: readonly IMultibufferFileMatches[], group?: PreferredGroup, fileFilter = EMPTY_FILE_FILTER_STATE): Promise<void> {
+		const model = new MultibufferModel(origin.title, [], this.contextLines);
+		const references = this.instantiationService.createInstance(MultibufferReferences, model, origin, files, fileFilter);
+		const input = new MultibufferEditorInput(model, undefined, references);
 		this.track(input);
 		await this.editorService.openEditor(input, { pinned: true }, group);
 	}
@@ -99,19 +103,13 @@ export class MultibufferService extends Disposable implements IMultibufferServic
 	async reopen(closed: IClosedMultibuffer, group?: PreferredGroup): Promise<void> {
 		const source = closed.source;
 		if (source.kind === 'textSearch') {
-			return this.openTextSearch(source.query, group, source.scope);
+			return this.openTextSearch(source.query, group, source.scope, source.fileFilter);
 		}
 
-		const origin = source.origin;
+		let origin: IMultibufferReferencesOrigin;
 		let files: IMultibufferFileMatches[];
 		try {
-			const reference = await this.textModelService.createModelReference(origin.resource);
-			try {
-				const model = reference.object.textEditorModel;
-				files = await findReferencesByFile(this.languageFeaturesService, model, model.validatePosition(origin.position), CancellationToken.None);
-			} finally {
-				reference.dispose();
-			}
+			({ origin, files } = await findReferencesOfOrigin(this.textModelService, this.languageFeaturesService, source.origin, CancellationToken.None));
 		} catch (error) {
 			this.notificationService.error(localize('multibuffer.reopenFailed', "Could not look up {0} again: {1}", closed.title, error instanceof Error ? error.message : String(error)));
 			return;
@@ -120,7 +118,7 @@ export class MultibufferService extends Disposable implements IMultibufferServic
 			this.notificationService.info(localize('multibuffer.reopenNoReferences', "No references found for {0} anymore.", closed.title));
 			return;
 		}
-		await this.openReferences(origin, files, group);
+		await this.openReferences(origin, files, group, source.fileFilter);
 	}
 
 	/** Tracks when `input` is active, and remembers it as closed once it is disposed. */

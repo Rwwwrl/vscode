@@ -33,6 +33,8 @@ import { IPaneCompositePart } from './paneCompositePart.js';
 import { IConfigurationService } from '../../../platform/configuration/common/configuration.js';
 import { IViewsService } from '../../services/views/common/viewsService.js';
 import { RunOnceScheduler } from '../../../base/common/async.js';
+// FORK: vsade.multibuffer.searchIconOpensMultibuffer, no event or registry sees the click on a view container icon
+import { handleVsadeViewContainerClick } from '../../../platform/vsade/common/viewContainerClick.js';
 
 interface IPlaceholderViewContainer {
 	readonly id: string;
@@ -835,6 +837,11 @@ class ViewContainerActivityAction extends CompositeBarAction {
 			return;
 		}
 		this.lastRun = now;
+
+		// FORK: vsade.multibuffer.searchIconOpensMultibuffer, the Search icon opens a multibuffer instead of its view
+		if (handleVsadeViewContainerClick(this.compositeBarActionItem.id)) {
+			return;
+		}
 
 		const focus = (event && 'preserveFocus' in event) ? !event.preserveFocus : true;
 

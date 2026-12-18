@@ -8,6 +8,7 @@ import { URI, UriComponents } from '../../../../../base/common/uri.js';
 import { createDecorator } from '../../../../../platform/instantiation/common/instantiation.js';
 import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { PreferredGroup } from '../../../../services/editor/common/editorService.js';
+import { IFileFilterState, toFileFilterState } from '../fileFilter/fileFilter.js';
 import { IMultibufferFileMatches, IMultibufferReferencesOrigin, IMultibufferTextQuery, isMultibufferSearchScope, isSameMultibufferSource, MultibufferSearchScope, MultibufferSource } from './multibuffer.js';
 
 /** The storage key of the closed multibuffers of a workspace. */
@@ -35,12 +36,15 @@ export interface IMultibufferService {
 
 	/**
 	 * Opens a new text search multibuffer, which searches the workspace, or only the files of `scope`, for `query`, or
-	 * waits for one without a pattern.
+	 * waits for one without a pattern. It shows only the files that pass `fileFilter`.
 	 */
-	openTextSearch(query: IMultibufferTextQuery, group?: PreferredGroup, scope?: MultibufferSearchScope): Promise<void>;
+	openTextSearch(query: IMultibufferTextQuery, group?: PreferredGroup, scope?: MultibufferSearchScope, fileFilter?: IFileFilterState): Promise<void>;
 
-	/** Opens a new multibuffer with the references `files` to the symbol of `origin`. */
-	openReferences(origin: IMultibufferReferencesOrigin, files: readonly IMultibufferFileMatches[], group?: PreferredGroup): Promise<void>;
+	/**
+	 * Opens a new multibuffer with the references `files` to the symbol of `origin`, of which it shows only those that pass
+	 * `fileFilter`.
+	 */
+	openReferences(origin: IMultibufferReferencesOrigin, files: readonly IMultibufferFileMatches[], group?: PreferredGroup, fileFilter?: IFileFilterState): Promise<void>;
 
 	/** What `editor` shows, when it is a multibuffer that can be opened again once closed. */
 	getSource(editor: EditorInput): MultibufferSource | undefined;
@@ -73,11 +77,13 @@ interface IStoredClosedMultibuffer {
 	readonly resource?: UriComponents;
 	readonly lineNumber?: number;
 	readonly column?: number;
+	readonly word?: string;
+	readonly fileFilter?: IFileFilterState;
 }
 
 export function serializeClosedMultibuffers(closed: readonly IClosedMultibuffer[]): string {
 	return JSON.stringify(closed.map((entry): IStoredClosedMultibuffer => entry.source.kind === 'textSearch'
-		? { kind: 'textSearch', title: entry.title, lastActive: entry.lastActive, query: entry.source.query, ...(entry.source.scope ? { scope: entry.source.scope } : {}) }
+		? { kind: 'textSearch', title: entry.title, lastActive: entry.lastActive, query: entry.source.query, scope: entry.source.scope, fileFilter: entry.source.fileFilter }
 		: {
 			kind: 'references',
 			title: entry.title,
@@ -85,6 +91,8 @@ export function serializeClosedMultibuffers(closed: readonly IClosedMultibuffer[
 			resource: entry.source.origin.resource.toJSON(),
 			lineNumber: entry.source.origin.position.lineNumber,
 			column: entry.source.origin.position.column,
+			word: entry.source.origin.word,
+			fileFilter: entry.source.fileFilter,
 		}));
 }
 
@@ -108,6 +116,8 @@ export function deserializeClosedMultibuffers(raw: string | undefined): IClosedM
 			continue;
 		}
 		const query = entry.query;
+		const fileFilterState = toFileFilterState(entry.fileFilter);
+		const fileFilter = fileFilterState.text ? { fileFilter: fileFilterState } : {};
 		// A scope this version does not know is skipped rather than widened to the whole workspace
 		if (entry.kind === 'textSearch' && query && typeof query.pattern === 'string' && query.pattern && (entry.scope === undefined || isMultibufferSearchScope(entry.scope))) {
 			closed.push({
@@ -115,13 +125,23 @@ export function deserializeClosedMultibuffers(raw: string | undefined): IClosedM
 					kind: 'textSearch',
 					query: { pattern: query.pattern, isRegExp: !!query.isRegExp, isCaseSensitive: !!query.isCaseSensitive, isWordMatch: !!query.isWordMatch },
 					...(entry.scope ? { scope: entry.scope } : {}),
+					...fileFilter,
 				},
 				title: entry.title,
 				lastActive: entry.lastActive,
 			});
 		} else if (entry.kind === 'references' && entry.resource && typeof entry.lineNumber === 'number' && typeof entry.column === 'number') {
 			closed.push({
-				source: { kind: 'references', origin: { resource: URI.revive(entry.resource), position: { lineNumber: entry.lineNumber, column: entry.column }, title: entry.title } },
+				source: {
+					kind: 'references',
+					origin: {
+						resource: URI.revive(entry.resource),
+						position: { lineNumber: entry.lineNumber, column: entry.column },
+						title: entry.title,
+						...(typeof entry.word === 'string' ? { word: entry.word } : {}),
+					},
+					...fileFilter,
+				},
 				title: entry.title,
 				lastActive: entry.lastActive,
 			});

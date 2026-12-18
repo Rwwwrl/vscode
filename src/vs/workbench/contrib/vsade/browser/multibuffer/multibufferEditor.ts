@@ -30,14 +30,15 @@ import { IThemeService } from '../../../../../platform/theme/common/themeService
 import { EditorPane } from '../../../../browser/parts/editor/editorPane.js';
 import { IEditorOpenContext } from '../../../../common/editor.js';
 import { IEditorGroup } from '../../../../services/editor/common/editorGroupsService.js';
-import { IMultibufferOpenFileContext, IMultibufferTextQuery, MULTIBUFFER_EDITOR_ID, MultibufferContext, MultibufferHeaderToolbarMenu, MultibufferMatchLinesOnlyContext, MultibufferSearchScope, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
+import { IMultibufferOpenFileContext, IMultibufferTextQuery, isSameMultibufferTextQuery, MULTIBUFFER_EDITOR_ID, MultibufferContext, MultibufferHeaderToolbarMenu, MultibufferMatchLinesOnlyContext, MultibufferSearchScope, MultibufferSettingId } from '../../common/multibuffer/multibuffer.js';
+import { FileFilterWidget } from '../fileFilter/fileFilterWidget.js';
 import { MultibufferEditorInput } from './multibufferEditorInput.js';
 import { MultibufferFindWidget } from './multibufferFindWidget.js';
 import { MultibufferModel } from './multibufferModel.js';
 import { MultibufferWidget } from './multibufferWidget.js';
 import './media/multibuffer.css';
 
-/** The height of the row above the files of a multibuffer, which tells what it shows. */
+/** The height of the first row above the files of a multibuffer, which tells what it shows; the file filter is below. */
 const SUMMARY_HEIGHT = 26;
 
 /** The height of that row in a text search multibuffer, which holds the input of its query too. */
@@ -81,6 +82,7 @@ export class MultibufferEditor extends EditorPane {
 	private root: HTMLElement | undefined;
 	private header: HTMLElement | undefined;
 	private searchInput: ContextScopedFindInput | undefined;
+	private filterWidget: FileFilterWidget | undefined;
 	private widget: MultibufferWidget | undefined;
 	private findWidget: MultibufferFindWidget | undefined;
 	private contextKeyServiceOfPane: IScopedContextKeyService | undefined;
@@ -120,6 +122,7 @@ export class MultibufferEditor extends EditorPane {
 				h('div.vsade-multibuffer-actions@actions'),
 				h('div.vsade-multibuffer-search@search'),
 				h('div.vsade-multibuffer-summary@summary'),
+				h('div.vsade-multibuffer-filter@filter'),
 			]),
 			h('div.vsade-multibuffer-body@body'),
 		]);
@@ -139,6 +142,7 @@ export class MultibufferEditor extends EditorPane {
 		elements.body.appendChild(this.findWidget.getDomNode());
 
 		this.createSearchInput(elements.search);
+		this.createFilterInput(elements.filter, instantiationService);
 
 		const matchLinesOnly = MultibufferMatchLinesOnlyContext.bindTo(this.contextKeyServiceOfPane);
 		this._register(autorun(reader => matchLinesOnly.set(this.model.read(reader)?.matchLinesOnly.read(reader) ?? false)));
@@ -192,7 +196,32 @@ export class MultibufferEditor extends EditorPane {
 		}));
 	}
 
-	private runSearch(): void {
+	/** The input of the file filter, which shows only the files whose path matches it. */
+	private createFilterInput(container: HTMLElement, instantiationService: IInstantiationService): void {
+		const filterWidget = this.filterWidget = this._register(instantiationService.createInstance(FileFilterWidget, undefined, this.root!));
+		container.appendChild(filterWidget.element);
+		let filtering: Promise<void> | undefined;
+		this._register(runOnChange(filterWidget.state, state => { filtering = this.multibufferInput?.setFileFilter(state); }));
+		this._register(filterWidget.onDidRequestFocusView(async () => {
+			const input = this.multibufferInput;
+			await filtering;
+			if (input && this.multibufferInput === input && filterWidget.hasFocus() && input.model.items.get().length > 0) {
+				this.widget?.focus();
+			}
+		}));
+	}
+
+	/** Runs the search again with what was typed, or looks up the references again. */
+	refresh(): void {
+		const input = this.multibufferInput;
+		if (input?.search) {
+			this.runSearch(true);
+		} else {
+			void input?.references?.refresh();
+		}
+	}
+
+	private runSearch(force = false): void {
 		this.searchOnType.cancel();
 		const search = this.multibufferInput?.search;
 		const searchInput = this.searchInput;
@@ -205,8 +234,7 @@ export class MultibufferEditor extends EditorPane {
 			isCaseSensitive: searchInput.getCaseSensitive(),
 			isWordMatch: searchInput.getWholeWords(),
 		};
-		const current = search.query.get();
-		if (current.pattern === query.pattern && current.isRegExp === query.isRegExp && current.isCaseSensitive === query.isCaseSensitive && current.isWordMatch === query.isWordMatch) {
+		if (!force && isSameMultibufferTextQuery(search.query.get(), query)) {
 			return;
 		}
 		searchInput.inputBox.addToHistory();
@@ -228,6 +256,7 @@ export class MultibufferEditor extends EditorPane {
 			this.searchInput.setWholeWords(query.isWordMatch);
 			this.searchInput.inputBox.setPlaceHolder(getSearchPlaceholder(input.search?.scope));
 		}
+		this.filterWidget?.setState(input.fileFilter);
 		// The files bind where the multibuffer was scrolled to, rather than at its top first: it has no height until then
 		const dimension = this.dimension.get();
 		if (dimension) {
@@ -263,7 +292,7 @@ export class MultibufferEditor extends EditorPane {
 		if (!dimension) {
 			return;
 		}
-		const headerHeight = this.multibufferInput?.search ? SEARCH_HEADER_HEIGHT : SUMMARY_HEIGHT;
+		const headerHeight = (this.multibufferInput?.search ? SEARCH_HEADER_HEIGHT : SUMMARY_HEIGHT) + FileFilterWidget.HEIGHT;
 		if (this.header) {
 			this.header.style.height = `${headerHeight}px`;
 		}

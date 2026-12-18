@@ -11,9 +11,11 @@
 	background: var(--vscode-editor-background);
 
 	.vsade-multibuffer-header {
-		display: flex;
+		display: grid;
 		flex: 0 0 auto;
-		gap: var(--vscode-spacing-size80);
+		grid-template-rows: minmax(0, 1fr) auto;
+		grid-template-columns: auto minmax(0, 600px) minmax(120px, 1fr);
+		column-gap: var(--vscode-spacing-size80);
 		align-items: center;
 		box-sizing: border-box;
 		padding: 0 var(--vscode-spacing-size80);
@@ -22,19 +24,32 @@
 		&:not(.search) .vsade-multibuffer-search {
 			display: none;
 		}
-	}
 
-	.vsade-multibuffer-actions {
-		flex: 0 0 auto;
+		&:not(.search) .vsade-multibuffer-summary {
+			grid-column: 2 / -1;
+		}
 	}
 
 	.vsade-multibuffer-search {
-		flex: 0 1 600px;
 		min-width: 0;
 	}
 
+	.vsade-multibuffer-filter {
+		grid-row: 2;
+		grid-column: 2;
+		min-width: 0;
+
+		.vsade-file-filter {
+			padding-right: 0;
+			padding-left: 0;
+		}
+
+		.vsade-file-filter-icon {
+			left: var(--vscode-spacing-size40);
+		}
+	}
+
 	.vsade-multibuffer-summary {
-		flex: 1 1 auto;
 		min-width: 0;
 		overflow: hidden;
 		color: var(--vscode-descriptionForeground);

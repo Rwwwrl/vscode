@@ -10,8 +10,10 @@ import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import { EditorInputCapabilities, IUntypedEditorInput } from '../../../../common/editor.js';
 import { EditorInput } from '../../../../common/editor/editorInput.js';
-import { IMultibufferReferencesOrigin, MULTIBUFFER_EDITOR_ID, MULTIBUFFER_INPUT_TYPE_ID, MULTIBUFFER_SCHEME, MultibufferSource } from '../../common/multibuffer/multibuffer.js';
+import { EMPTY_FILE_FILTER_STATE, IFileFilterState } from '../../common/fileFilter/fileFilter.js';
+import { MULTIBUFFER_EDITOR_ID, MULTIBUFFER_INPUT_TYPE_ID, MULTIBUFFER_SCHEME, MultibufferSource } from '../../common/multibuffer/multibuffer.js';
 import { MultibufferFileItem, MultibufferModel } from './multibufferModel.js';
+import { MultibufferReferences } from './multibufferReferences.js';
 import { MultibufferTextSearch } from './multibufferTextSearch.js';
 
 /**
@@ -41,32 +43,49 @@ export class MultibufferEditorInput extends EditorInput {
 	/**
 	 * @param model The files the multibuffer shows, which it owns from then on.
 	 * @param search The search of a text search multibuffer, which fills `model`; it owns it from then on too.
-	 * @param referencesOrigin The symbol whose references a references multibuffer shows.
+	 * @param references The references of a references multibuffer, which fill `model`; it owns them from then on too.
 	 */
 	constructor(
 		readonly model: MultibufferModel,
 		readonly search: MultibufferTextSearch | undefined,
-		readonly referencesOrigin?: IMultibufferReferencesOrigin,
+		readonly references?: MultibufferReferences,
 	) {
 		super();
 		this._register(model);
 		if (search) {
 			this._register(search);
 		}
+		if (references) {
+			this._register(references);
+		}
 		this._register(runOnChange(model.title, () => this._onDidChangeLabel.fire()));
 		this._register(runOnChange(model.matchCount, () => this._onDidChangeLabel.fire()));
 	}
 
+	/** The file filter input of the multibuffer, which shows only the files that pass it. */
+	get fileFilter(): IFileFilterState {
+		return (this.search ?? this.references)?.fileFilter ?? EMPTY_FILE_FILTER_STATE;
+	}
+
+	/** Shows only the files that pass `fileFilter`, once a text search found its matches in them. */
+	async setFileFilter(fileFilter: IFileFilterState): Promise<void> {
+		const current = this.fileFilter;
+		if (current.text !== fileFilter.text || current.fuzzy !== fileFilter.fuzzy) {
+			await (this.search ?? this.references)?.setFileFilter(fileFilter);
+		}
+	}
+
 	/** What the multibuffer shows, by which it can be opened again once closed; none for a search without a query. */
 	getSource(): MultibufferSource | undefined {
+		const fileFilter = this.fileFilter.text.trim() ? { fileFilter: this.fileFilter } : {};
 		if (this.search) {
 			const query = this.search.query.get();
 			if (!query.pattern) {
 				return undefined;
 			}
-			return this.search.scope ? { kind: 'textSearch', query, scope: this.search.scope } : { kind: 'textSearch', query };
+			return { kind: 'textSearch', query, ...(this.search.scope ? { scope: this.search.scope } : {}), ...fileFilter };
 		}
-		return this.referencesOrigin ? { kind: 'references', origin: this.referencesOrigin } : undefined;
+		return this.references ? { kind: 'references', origin: this.references.origin, ...fileFilter } : undefined;
 	}
 
 	override get typeId(): string {

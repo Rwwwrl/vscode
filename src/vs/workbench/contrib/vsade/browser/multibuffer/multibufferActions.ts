@@ -70,7 +70,7 @@ export class FindReferencesInMultibufferAction extends EditorAction2 {
 				return;
 			}
 			const title = word ? localize('multibuffer.referencesTo', "References to {0}", word) : localize('multibuffer.references', "References");
-			await multibufferService.openReferences({ resource: model.uri, position, title }, files);
+			await multibufferService.openReferences({ resource: model.uri, position, title, word }, files);
 		} finally {
 			cts.dispose();
 		}
@@ -394,5 +394,28 @@ export class ShowExcerptsAction extends Action2 {
 
 	run(accessor: ServicesAccessor): void {
 		getActiveMultibuffer(accessor)?.setMatchLinesOnly(false);
+	}
+}
+
+/** Runs the search or the reference lookup of the active multibuffer again, such as after files changed on disk. */
+export class RefreshMultibufferAction extends Action2 {
+	constructor() {
+		super({
+			id: MultibufferCommandId.Refresh,
+			title: localize2('multibuffer.refresh', "Refresh Results"),
+			category: MULTIBUFFER_CATEGORY,
+			icon: Codicon.refresh,
+			precondition: MultibufferContext,
+			f1: true,
+			menu: [{
+				id: MultibufferHeaderToolbarMenu,
+				group: 'navigation',
+				order: 2,
+			}],
+		});
+	}
+
+	run(accessor: ServicesAccessor): void {
+		getActiveMultibuffer(accessor)?.refresh();
 	}
 }

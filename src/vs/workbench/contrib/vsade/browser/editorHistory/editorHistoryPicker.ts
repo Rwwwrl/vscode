@@ -194,13 +194,16 @@ export class EditorHistoryPicker {
 
 	private createClosedMultibufferPick(closed: IClosedMultibuffer): IEditorHistoryPick {
 		const isSearch = closed.source.kind === 'textSearch';
+		const description = isSearch
+			? localize('editorHistory.closedSearch', "closed multibuffer, searches again")
+			: localize('editorHistory.closedReferences', "closed multibuffer, finds the references again");
+		// Two closed multibuffers can have the same title and differ only in their file filter
+		const filter = closed.source.fileFilter?.text.trim();
 		return {
 			entry: { kind: 'closedMultibuffer', closed },
 			lastActive: closed.lastActive,
 			label: closed.title,
-			description: isSearch
-				? localize('editorHistory.closedSearch', "closed multibuffer, searches again")
-				: localize('editorHistory.closedReferences', "closed multibuffer, finds the references again"),
+			description: filter ? localize('editorHistory.closedFiltered', "{0}, filter: {1}", description, filter) : description,
 			// The classes of a file icon, as for an open multibuffer: the bare codicon classes would turn the whole label into the icon
 			iconClasses: getIconClasses(this.modelService, this.languageService, undefined, undefined, isSearch ? Codicon.search : Codicon.references),
 			buttons: [...this.getOpenToSideButtons(), {
