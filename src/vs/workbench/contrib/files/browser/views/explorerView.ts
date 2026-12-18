@@ -57,6 +57,8 @@ import { AbstractTreePart } from '../../../../../base/browser/ui/tree/abstractTr
 import { IHoverService } from '../../../../../platform/hover/browser/hover.js';
 import { IAccessibilityService } from '../../../../../platform/accessibility/common/accessibility.js';
 import { IEnvironmentService } from '../../../../../platform/environment/common/environment.js';
+// FORK: File filter: the tree below takes its filter once, with no seam to hide more items
+import { wrapVsadeExplorerTreeFilter } from '../../../vsade/browser/fileFilter/explorerExcludeFilter.js';
 
 
 function hasExpandedRootChild(tree: WorkbenchCompressibleAsyncDataTree<ExplorerItem | ExplorerItem[], ExplorerItem, FuzzyScore>, treeInput: ExplorerItem[]): boolean {
@@ -550,7 +552,8 @@ export class ExplorerView extends ViewPane implements IExplorerView {
 				}
 			},
 			multipleSelectionSupport: true,
-			filter: this.filter,
+			// FORK: File filter: hides what the filter input on top of the Explorer excludes
+			filter: wrapVsadeExplorerTreeFilter(this.filter, this),
 			sorter: this.instantiationService.createInstance(FileSorter),
 			dnd: this.instantiationService.createInstance(FileDragAndDrop, (item) => this.isItemCollapsed(item)),
 			collapseByDefault: (e) => {

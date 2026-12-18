@@ -3,13 +3,16 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { equals } from '../../../../../base/common/arrays.js';
 import { isEqualOrParent, relativePath } from '../../../../../base/common/resources.js';
 import { fuzzyContains } from '../../../../../base/common/strings.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { RawContextKey } from '../../../../../platform/contextkey/common/contextkey.js';
+import { IFileFilterTemplate } from './fileFilterTemplates.js';
 
 export const enum FileFilterSettingId {
 	Enabled = 'vsade.fileFilter.enabled',
+	Templates = 'vsade.fileFilter.templates',
 }
 
 export const enum FileFilterCommandId {
@@ -31,12 +34,16 @@ export function getFileFilterStorageKey(viewId: string): string {
 	return `vsade.fileFilter.${viewId}`;
 }
 
-/** What a file filter input asks for: paths that contain every included term and none of the excluded ones. */
+/** What a file filter input asks for: paths that match every included term and template and none of the excluded ones. */
 export interface IFileFilterQuery {
 	/** Lowercase terms that must all match the path. */
 	readonly include: readonly string[];
 	/** Lowercase terms, written with a leading `!`, that must not occur in the path. */
 	readonly exclude: readonly string[];
+	/** Templates, written `?name`, that must all match the path. */
+	readonly includeTemplates: readonly IFileFilterTemplate[];
+	/** Templates, written `!?name`, that must not match the path. */
+	readonly excludeTemplates: readonly IFileFilterTemplate[];
 	/** Whether an included term matches its characters in order with gaps (fzf), instead of as a substring. */
 	readonly fuzzy: boolean;
 }
@@ -51,43 +58,73 @@ function normalizeTerm(term: string): string {
 	return term.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
 }
 
+/** The name in a `?name` term, lowercase as templates are keyed, or `undefined` for other terms. */
+function getTemplateName(term: string): string | undefined {
+	return term.startsWith('?') ? term.substring(1).toLowerCase() : undefined;
+}
+
 /**
- * Parses the text of a file filter input: terms are separated by whitespace, a term starting with `!` excludes the
- * paths that contain it. Returns `undefined` when the text filters nothing.
+ * Parses the text of a file filter input: terms are separated by whitespace, `?name` stands for a template, and a
+ * leading `!` excludes the paths that the term or template matches. Names without a template are ignored. Returns
+ * `undefined` when the text filters nothing.
  */
-export function parseFileFilter(text: string, fuzzy: boolean): IFileFilterQuery | undefined {
+export function parseFileFilter(text: string, fuzzy: boolean, templates?: ReadonlyMap<string, IFileFilterTemplate>): IFileFilterQuery | undefined {
 	const include: string[] = [];
 	const exclude: string[] = [];
+	const includeTemplates: IFileFilterTemplate[] = [];
+	const excludeTemplates: IFileFilterTemplate[] = [];
 	for (const raw of text.split(/\s+/)) {
-		if (raw.startsWith('!')) {
-			const term = normalizeTerm(raw.substring(1));
-			if (term) {
-				exclude.push(term);
+		const isExcluded = raw.startsWith('!');
+		const value = isExcluded ? raw.substring(1) : raw;
+		const templateName = getTemplateName(value);
+		if (templateName !== undefined) {
+			const template = templates?.get(templateName);
+			if (template) {
+				(isExcluded ? excludeTemplates : includeTemplates).push(template);
 			}
-		} else {
-			const term = normalizeTerm(raw);
-			if (term) {
-				include.push(term);
-			}
+			continue;
+		}
+		const term = normalizeTerm(value);
+		if (term) {
+			(isExcluded ? exclude : include).push(term);
 		}
 	}
-	return include.length || exclude.length ? { include, exclude, fuzzy } : undefined;
+	return include.length || exclude.length || includeTemplates.length || excludeTemplates.length
+		? { include, exclude, includeTemplates, excludeTemplates, fuzzy }
+		: undefined;
+}
+
+/** The names the text of a file filter input uses as `?name` or `!?name` without a template of that name. */
+export function getUnknownFileFilterTemplates(text: string, templates: ReadonlyMap<string, IFileFilterTemplate>): string[] {
+	const unknown = new Set<string>();
+	for (const raw of text.split(/\s+/)) {
+		const name = getTemplateName(raw.startsWith('!') ? raw.substring(1) : raw);
+		if (name && !templates.has(name)) {
+			unknown.add(name);
+		}
+	}
+	return [...unknown];
 }
 
 /** Whether the relative `path` (with `/` separators) passes the query. */
 export function matchesFileFilter(query: IFileFilterQuery, path: string): boolean {
+	if (isFileFilterExcluded(query, path, false)) {
+		return false;
+	}
 	const lowerPath = path.toLowerCase();
-	for (const term of query.exclude) {
-		if (lowerPath.includes(term)) {
-			return false;
-		}
-	}
-	for (const term of query.include) {
-		if (!containsTerm(query, lowerPath, term)) {
-			return false;
-		}
-	}
-	return true;
+	return query.include.every(term => containsTerm(query, lowerPath, term)) && query.includeTemplates.every(template => template.matches(path));
+}
+
+/** Whether the query only excludes: it keeps every path that its exclusions do not match. */
+export function isFileFilterExcludeOnly(query: IFileFilterQuery): boolean {
+	return !query.include.length && !query.includeTemplates.length;
+}
+
+/** Whether the exclusions of the query match the file at the relative `path`, or every file below the folder there. */
+export function isFileFilterExcluded(query: IFileFilterQuery, path: string, isFolder: boolean): boolean {
+	const lowerPath = isFolder ? `${path.toLowerCase()}/` : path.toLowerCase();
+	return query.exclude.some(term => lowerPath.includes(term))
+		|| query.excludeTemplates.some(template => isFolder ? template.matchesFolder(path) : template.matches(path));
 }
 
 function containsTerm(query: IFileFilterQuery, path: string, term: string): boolean {
@@ -95,10 +132,30 @@ function containsTerm(query: IFileFilterQuery, path: string, term: string): bool
 }
 
 /**
+ * The folders that hold files of `paths`, at any depth, but only ones the query excludes. Folders without any file in
+ * `paths` are not among them.
+ */
+export function getFileFilterEmptiedFolders(query: IFileFilterQuery, paths: Iterable<string>): Set<string> {
+	const emptied = new Set<string>();
+	const kept = new Set<string>();
+	for (const path of paths) {
+		const folders = isFileFilterExcluded(query, path, false) ? emptied : kept;
+		// The folders above one already seen were added with it
+		for (let slash = path.lastIndexOf('/'); slash > 0 && !folders.has(path.substring(0, slash)); slash = path.lastIndexOf('/', slash - 1)) {
+			folders.add(path.substring(0, slash));
+		}
+	}
+	for (const folder of kept) {
+		emptied.delete(folder);
+	}
+	return emptied;
+}
+
+/**
  * Whether the filter names the folder at the relative `folderPath`, so the views open it: an included term, or the
- * folder part of one (`engine` of `engine/models`), is first contained in the path at this folder. The folders on the
- * way to a named folder open too; all other folders stay collapsed, so a term that only matches file names opens
- * nothing.
+ * folder part of one (`engine` of `engine/models`), is first contained in the path at this folder, or a pattern of an
+ * included template spells the folder out (`docs/site/`). The folders on the way to a named folder open too; all other
+ * folders stay collapsed, so a term or pattern that only matches file names opens nothing.
  */
 export function isFileFilterNamedFolder(query: IFileFilterQuery, folderPath: string): boolean {
 	const path = `${folderPath.toLowerCase()}/`;
@@ -113,7 +170,7 @@ export function isFileFilterNamedFolder(query: IFileFilterQuery, folderPath: str
 			}
 		}
 	}
-	return false;
+	return query.includeTemplates.some(template => template.namesFolder(folderPath));
 }
 
 /** How a view's tree of folders is walked to decide which folders the filter opens. */
@@ -149,7 +206,7 @@ export function getFileFilterExpandedFolders<T>(query: IFileFilterQuery, roots: 
 /**
  * The pattern to hand the file search, whose results are then matched with `matchesFileFilter`. The search matches
  * its pattern fuzzily against the relative path, so any included term gives a superset of the matches; the longest
- * one narrows the most. `undefined` when the query only excludes, which needs every file.
+ * one narrows the most. `undefined` when the query has no included term, which needs every file.
  */
 export function getFileFilterSearchPattern(query: IFileFilterQuery): string | undefined {
 	let longest: string | undefined;
@@ -161,12 +218,20 @@ export function getFileFilterSearchPattern(query: IFileFilterQuery): string | un
 	return longest;
 }
 
+function equalsTemplate(a: IFileFilterTemplate, b: IFileFilterTemplate): boolean {
+	return a.id === b.id;
+}
+
 /** Two queries filter the same paths. */
 export function equalsFileFilter(a: IFileFilterQuery | undefined, b: IFileFilterQuery | undefined): boolean {
 	if (!a || !b) {
 		return a === b;
 	}
-	return a.fuzzy === b.fuzzy && a.include.join('\n') === b.include.join('\n') && a.exclude.join('\n') === b.exclude.join('\n');
+	return a.fuzzy === b.fuzzy
+		&& equals(a.include, b.include)
+		&& equals(a.exclude, b.exclude)
+		&& equals(a.includeTemplates, b.includeTemplates, equalsTemplate)
+		&& equals(a.excludeTemplates, b.excludeTemplates, equalsTemplate);
 }
 
 /**

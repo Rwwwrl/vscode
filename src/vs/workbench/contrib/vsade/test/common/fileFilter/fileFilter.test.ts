@@ -6,7 +6,8 @@
 import assert from 'assert';
 import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
-import { equalsFileFilter, getFileFilterExpandedFolders, getFileFilterPath, getFileFilterSearchPattern, isFileFilterNamedFolder, matchesFileFilter, parseFileFilter, readFileFilterState } from '../../../common/fileFilter/fileFilter.js';
+import { equalsFileFilter, getFileFilterEmptiedFolders, getFileFilterExpandedFolders, getFileFilterPath, getFileFilterSearchPattern, getUnknownFileFilterTemplates, isFileFilterExcludeOnly, isFileFilterNamedFolder, matchesFileFilter, parseFileFilter, readFileFilterState } from '../../../common/fileFilter/fileFilter.js';
+import { compileFileFilterTemplates } from '../../../common/fileFilter/fileFilterTemplates.js';
 
 suite('File Filter', () => {
 	ensureNoDisposablesAreLeakedInTestSuite();
@@ -34,7 +35,7 @@ suite('File Filter', () => {
 			undefined,
 			undefined,
 			undefined,
-			{ include: ['cvat/engine', 'billing', 'src/vs'], exclude: ['tests'], fuzzy: true },
+			{ include: ['cvat/engine', 'billing', 'src/vs'], exclude: ['tests'], includeTemplates: [], excludeTemplates: [], fuzzy: true },
 		]);
 	});
 
@@ -83,6 +84,50 @@ suite('File Filter', () => {
 			caseInsensitive: ['cvat', 'cvat/engine'],
 			fuzzy: ['cvat', 'cvat/engine'],
 			named: [true, false],
+		});
+	});
+
+	test('templates combine with terms', () => {
+		const templates = compileFileFilterTemplates({ py: ['*.py'], billing: ['billing/settings/'] });
+		const parse = (text: string) => parseFileFilter(text, false, templates);
+		const names = (text: string) => {
+			const query = parse(text);
+			return query && { include: query.include, exclude: query.exclude, includeTemplates: query.includeTemplates.map(({ name }) => name), excludeTemplates: query.excludeTemplates.map(({ name }) => name) };
+		};
+		const filter = (text: string) => {
+			const query = parse(text);
+			return query ? paths.filter(path => matchesFileFilter(query, path)) : paths;
+		};
+		const changed = compileFileFilterTemplates({ py: ['*.py', '*.pyi'] });
+
+		assert.deepStrictEqual({
+			parsed: names('?PY !?billing engine !tests ?nope'),
+			nothing: [names('?'), names('!?'), names('?nope')],
+			unknown: getUnknownFileFilterTemplates('?py ?nope !?Other ?nope ? a?b', templates),
+			template: filter('?py'),
+			excludeTemplate: filter('!?py'),
+			withTerms: filter('?py engine !tests'),
+			templatesAreAnded: filter('?py ?billing'),
+			excludeOnly: ['!a', '!?py', '!a !?py', '?py', '?py !a', 'a !?py'].map(text => isFileFilterExcludeOnly(parse(text)!)),
+			named: ['billing', 'billing/settings', 'cvat/apps/billing'].map(folder => isFileFilterNamedFolder(parse('?billing')!, folder)),
+			emptied: ['!?py', '!tests', '!cvat'].map(text => [...getFileFilterEmptiedFolders(parse(text)!, [...paths, 'cvat/apps/data.json'])].sort()),
+			equal: equalsFileFilter(parse('?py'), parse(' ?PY')),
+			excludeIsNotInclude: equalsFileFilter(parse('?py'), parse('!?py')),
+			changedSetting: equalsFileFilter(parse('?py'), parseFileFilter('?py', false, changed)),
+		}, {
+			parsed: { include: ['engine'], exclude: ['tests'], includeTemplates: ['py'], excludeTemplates: ['billing'] },
+			nothing: [undefined, undefined, undefined],
+			unknown: ['nope', 'other'],
+			template: ['cvat/engine/models.py', 'cvat/engine/tests/test_models.py', 'cvat/apps/billing/settings.py', 'billing/settings/base.py'],
+			excludeTemplate: ['README.md'],
+			withTerms: ['cvat/engine/models.py'],
+			templatesAreAnded: ['billing/settings/base.py'],
+			excludeOnly: [true, true, true, false, false, false],
+			named: [true, true, false],
+			emptied: [['billing', 'billing/settings', 'cvat/apps/billing', 'cvat/engine', 'cvat/engine/tests'], ['cvat/engine/tests'], ['cvat', 'cvat/apps', 'cvat/apps/billing', 'cvat/engine', 'cvat/engine/tests']],
+			equal: true,
+			excludeIsNotInclude: false,
+			changedSetting: false,
 		});
 	});
 
