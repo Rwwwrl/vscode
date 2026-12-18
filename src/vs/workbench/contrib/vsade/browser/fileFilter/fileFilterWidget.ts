@@ -15,7 +15,7 @@ import { Codicon } from '../../../../../base/common/codicons.js';
 import { Emitter, Event } from '../../../../../base/common/event.js';
 import { KeyCode } from '../../../../../base/common/keyCodes.js';
 import { Disposable, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { derivedOpts, IObservable, observableValue } from '../../../../../base/common/observable.js';
+import { autorun, derived, derivedOpts, IObservable, observableValue } from '../../../../../base/common/observable.js';
 import { ThemeIcon } from '../../../../../base/common/themables.js';
 import { localize } from '../../../../../nls.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
@@ -24,7 +24,8 @@ import { IContextViewService } from '../../../../../platform/contextview/browser
 import { observableConfigValue } from '../../../../../platform/observable/common/platformObservableUtils.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../../platform/storage/common/storage.js';
 import { defaultInputBoxStyles, defaultToggleStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
-import { FileFilterActiveContext, FileFilterInputFocusContext, FileFilterSettingId, FileFilterViewContext, equalsFileFilter, getFileFilterStorageKey, IFileFilterQuery, IFileFilterState, parseFileFilter, readFileFilterState } from '../../common/fileFilter/fileFilter.js';
+import { FileFilterActiveContext, FileFilterInputFocusContext, FileFilterSettingId, FileFilterViewContext, equalsFileFilter, getFileFilterStorageKey, getUnknownFileFilterTemplates, IFileFilterQuery, IFileFilterState, parseFileFilter, readFileFilterState } from '../../common/fileFilter/fileFilter.js';
+import { compileFileFilterTemplates } from '../../common/fileFilter/fileFilterTemplates.js';
 
 /** How long typing pauses before the filter applies. */
 const FILTER_DELAY = 150;
@@ -70,6 +71,11 @@ export class FileFilterWidget extends Disposable {
 	private readonly state = observableValue<IFileFilterState>(this, { text: '', fuzzy: false });
 	private readonly enabled: IObservable<boolean>;
 
+	/** The warning of the view, such as that the results were cut off. */
+	private viewWarning: string | undefined;
+	/** The warning about `?name` terms without a template, shown in place of the one of the view. */
+	private templateWarning: string | undefined;
+
 	/** What the views filter with: `undefined` while nothing is filtered or the feature is off. */
 	readonly query: IObservable<IFileFilterQuery | undefined>;
 
@@ -104,8 +110,8 @@ export class FileFilterWidget extends Disposable {
 
 		this.inputBox = this._register(new InputBox(this.element, contextViewService, {
 			placeholder: localize('fileFilter.placeholder', "Filter files"),
-			ariaLabel: localize('fileFilter.ariaLabel', "Filter files by relative path. Separate terms with spaces, exclude with !"),
-			tooltip: localize('fileFilter.tooltip', "Show only files whose relative path contains every term. Separate terms with spaces; a term starting with ! excludes."),
+			ariaLabel: localize('fileFilter.ariaLabel', "Filter files by relative path. Separate terms with spaces, exclude with !, use a template with ?"),
+			tooltip: localize('fileFilter.tooltip', "Show only files whose relative path contains every term. Separate terms with spaces; a term starting with ! excludes; ?name stands for a template of the vsade.fileFilter.templates setting."),
 			inputBoxStyles: defaultInputBoxStyles,
 			actions: [this.fuzzyAction],
 			actionViewItemProvider: (action: IAction, options: IActionViewItemOptions) => action.id === this.fuzzyAction.id ? new ToggleActionViewItem(null, action, { ...options, toggleStyles: defaultToggleStyles }) : undefined,
@@ -125,9 +131,11 @@ export class FileFilterWidget extends Disposable {
 		this._register(focusTracker.onDidBlur(() => this.inputFocusContext.set(false)));
 
 		this.enabled = observableConfigValue(FileFilterSettingId.Enabled, true, configurationService);
+		const templatesValue = observableConfigValue<unknown>(FileFilterSettingId.Templates, undefined, configurationService);
+		const templates = derived(this, reader => compileFileFilterTemplates(templatesValue.read(reader)));
 		this.query = derivedOpts({ owner: this, equalsFn: equalsFileFilter }, reader => {
 			const state = this.state.read(reader);
-			return this.enabled.read(reader) ? parseFileFilter(state.text, state.fuzzy) : undefined;
+			return this.enabled.read(reader) ? parseFileFilter(state.text, state.fuzzy, templates.read(reader)) : undefined;
 		});
 
 		// Restore before listening, so restoring does not write back
@@ -136,6 +144,13 @@ export class FileFilterWidget extends Disposable {
 		this.fuzzyAction.checked = restored.fuzzy;
 		this.state.set(restored, undefined);
 		this.updateControls();
+
+		this._register(autorun(reader => {
+			const defined = templates.read(reader);
+			const unknown = getUnknownFileFilterTemplates(this.state.read(reader).text, defined);
+			this.templateWarning = this.getTemplateWarning(unknown, [...defined.keys()]);
+			this.updateWarning();
+		}));
 
 		this.applyScheduler = this._register(new RunOnceScheduler(() => this.apply(), FILTER_DELAY));
 		this._register(this.inputBox.onDidChange(() => {
@@ -193,6 +208,22 @@ export class FileFilterWidget extends Disposable {
 
 	/** Shows a warning on the input, such as that the results were cut off; `undefined` removes it. */
 	setWarning(message: string | undefined): void {
+		this.viewWarning = message;
+		this.updateWarning();
+	}
+
+	private getTemplateWarning(unknown: readonly string[], defined: readonly string[]): string | undefined {
+		if (!unknown.length) {
+			return undefined;
+		}
+		const format = (names: readonly string[]) => names.map(name => `?${name}`).join(', ');
+		return defined.length
+			? localize('fileFilter.unknownTemplate', "No template for {0}. Defined in the {1} setting: {2}", format(unknown), FileFilterSettingId.Templates, format(defined))
+			: localize('fileFilter.noTemplates', "No template for {0}. Define templates in the {1} setting.", format(unknown), FileFilterSettingId.Templates);
+	}
+
+	private updateWarning(): void {
+		const message = this.templateWarning ?? this.viewWarning;
 		if (message) {
 			this.inputBox.showMessage({ content: message, type: MessageType.WARNING });
 		} else {

@@ -5,7 +5,7 @@
 
 import { IAsyncDataTreeViewState } from '../../../../../base/browser/ui/tree/asyncDataTree.js';
 import { TreeFindMatchType, TreeFindMode } from '../../../../../base/browser/ui/tree/abstractTree.js';
-import { RunOnceScheduler, Throttler } from '../../../../../base/common/async.js';
+import { raceCancellation, RunOnceScheduler, Throttler } from '../../../../../base/common/async.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { Event } from '../../../../../base/common/event.js';
@@ -25,7 +25,9 @@ import { getExcludes, IFileQuery, ISearchComplete, ISearchConfiguration, ISearch
 import { ExplorerView } from '../../../files/browser/views/explorerView.js';
 import { ExplorerFindProvider } from '../../../files/browser/views/explorerViewer.js';
 import { ExplorerItem } from '../../../files/common/explorerModel.js';
-import { getFileFilterExpandedFolders, getFileFilterSearchPattern, IFileFilterQuery, matchesFileFilter } from '../../common/fileFilter/fileFilter.js';
+import { getFileFilterEmptiedFolders, getFileFilterExpandedFolders, getFileFilterSearchPattern, IFileFilterQuery, isFileFilterExcludeOnly, matchesFileFilter } from '../../common/fileFilter/fileFilter.js';
+import { IFileFilterTemplate } from '../../common/fileFilter/fileFilterTemplates.js';
+import { getVsadeExplorerExcludeFilter, IVsadeExplorerExcludeFilter } from './explorerExcludeFilter.js';
 import { IVsadeExplorerFilesFilter, registerVsadeExplorerFilterSearch } from './explorerFileFilterSearch.js';
 import { FileFilterWidget } from './fileFilterWidget.js';
 
@@ -39,6 +41,8 @@ const MAX_PROVIDER_RETRIES = 60;
 /** How the file filter reaches into the Explorer view. */
 interface IExplorerFileFilterHost {
 	readonly findProvider: ExplorerFindProvider;
+	/** Hides what the query excludes from the tree while no filter session runs. */
+	readonly excludeFilter: IVsadeExplorerExcludeFilter | undefined;
 	readonly tree: {
 		getInput(): ExplorerItem | ExplorerItem[] | undefined;
 		hasNode(element: ExplorerItem): boolean;
@@ -48,12 +52,17 @@ interface IExplorerFileFilterHost {
 		readonly onDidChangeFindOpenState: Event<boolean>;
 	};
 	isBodyVisible(): boolean;
+	/** Filters the items again. A `refilter` of the tree is not enough: it drops hidden items when it refreshes. */
+	refresh(): Promise<void>;
+	/** Builds the rows of the tree anew with the given folders open. */
+	render(viewState: IAsyncDataTreeViewState): Promise<void>;
 }
 
 /**
  * Shows only the files of the workspace that match the file filter input in the Explorer. It runs the filter
  * session of the Explorer's own find (`ExplorerFindProvider`), which brings in files of folders not loaded yet, keeps
- * their folders and restores the tree when the filter is cleared, with its own search of relative paths.
+ * their folders and restores the tree when the filter is cleared, with its own search of relative paths. A query that
+ * only excludes runs no session: the tree stays as it is, without the excluded files and the folders they leave empty.
  */
 class ExplorerFileFilter extends Disposable {
 
@@ -67,10 +76,15 @@ class ExplorerFileFilter extends Disposable {
 	private appliedQuery: IFileFilterQuery | undefined;
 	/** The view state of the tree before the filter, stored in its place when the window closes. */
 	private unfilteredViewState: IAsyncDataTreeViewState | undefined;
+	/** The folders that were open before or while a query excludes, as the tree forgets those it hides. */
+	private readonly expandedFolders = new Set<string>();
 	/** How often the filter waited for the file search to be registered. */
 	private providerRetries = 0;
-	/** The search cache of the current results, dropped when files change. */
-	private cacheKey: string | undefined;
+	/** Starts the keys of the search caches of the current results, which are dropped when files change. */
+	private cacheId: string | undefined;
+	private readonly cacheKeys = new Set<string>();
+	/** The relative paths of all files by root, while a query only excludes, until files are added or deleted. */
+	private allFiles: Promise<ReadonlyMap<string, readonly string[]>> | undefined;
 
 	constructor(
 		private readonly host: IExplorerFileFilterHost,
@@ -90,6 +104,10 @@ class ExplorerFileFilter extends Disposable {
 
 		// Matching files added or deleted while filtering show or go after a short pause
 		this._register(fileService.onDidFilesChange(e => {
+			if (this.allFiles && (e.rawAdded.length || e.rawDeleted.length)) {
+				this.allFiles = undefined;
+				this.refreshScheduler.schedule();
+			}
 			const query = this.appliedQuery;
 			if (this.active && query && [...e.rawAdded, ...e.rawDeleted].some(resource => this.matches(query, resource))) {
 				this.dropCache();
@@ -123,6 +141,7 @@ class ExplorerFileFilter extends Disposable {
 
 	/** Shows the files of the current query; `refresh` keeps the scroll position for the same query. */
 	private apply(refresh: boolean): void {
+		this.runTokenSource.value?.cancel();
 		const tokenSource = this.runTokenSource.value = new CancellationTokenSource();
 		const query = this.widget.query.get();
 		this.throttler.queue(() => this.run(query, refresh, tokenSource.token)).catch(error => {
@@ -138,7 +157,13 @@ class ExplorerFileFilter extends Disposable {
 		}
 
 		const findProvider = this.host.findProvider;
-		if (!query) {
+		if (!query || isFileFilterExcludeOnly(query)) {
+			const changed = this.host.excludeFilter?.setQuery(query);
+			// The end of a filter session renders the tree without its items first and so loses the open folders
+			const viewState = this.unfilteredViewState ?? (changed ? this.host.tree.getViewState() : undefined);
+			if (!query) {
+				this.allFiles = undefined;
+			}
 			if (this.active) {
 				this.active = false;
 				this.appliedQuery = undefined;
@@ -148,7 +173,16 @@ class ExplorerFileFilter extends Disposable {
 					await findProvider.endSession();
 				}
 			}
+			if (viewState) {
+				await this.render(viewState);
+			}
+			if (!query) {
+				this.expandedFolders.clear();
+			}
 			this.widget.setWarning(undefined);
+			if (query) {
+				await this.hideEmptiedFolders(query, refresh, token);
+			}
 			return;
 		}
 
@@ -160,23 +194,30 @@ class ExplorerFileFilter extends Disposable {
 		// The find provider leaves out roots whose file search is not registered yet (while the window starts),
 		// and would show them unfiltered: wait for it
 		if (this.isFileSearchPending()) {
-			if (this.providerRetries++ < MAX_PROVIDER_RETRIES) {
-				this.refreshScheduler.schedule();
-			}
+			this.retryWhenSearchIsReady();
 			return;
 		}
 		this.providerRetries = 0;
 
 		if (!findProvider.isShowingFilterResults()) {
-			this.unfilteredViewState = tree.getViewState();
+			this.unfilteredViewState = this.withHiddenFolders(tree.getViewState());
 		}
 		const scrollTop = refresh && this.appliedQuery === query ? tree.scrollTop : 0;
 		this.active = true;
-		this.cacheKey ??= `vsade.fileFilter:${generateUuid()}`;
+		// The search leaves out what the query excludes; the session renders the whole tree again
+		this.host.excludeFilter?.setQuery(undefined);
+		this.allFiles = undefined;
 
 		let hitMaxResults = false;
+		let leftOutIgnored = false;
 		const registration = registerVsadeExplorerFilterSearch(token, async (root, filesFilter, searchToken) => {
-			const result = await this.search(query, root, filesFilter, searchToken);
+			const useIgnoreFiles = !!this.configurationService.getValue<boolean>('explorer.excludeGitIgnore');
+			let result = await this.search(query, root, filesFilter, useIgnoreFiles, searchToken);
+			if (result.hitMaxResults && !useIgnoreFiles) {
+				// Ignored files, such as a virtual environment, would take the place of the files of the project
+				leftOutIgnored = true;
+				result = await this.search(query, root, filesFilter, true, searchToken);
+			}
 			hitMaxResults ||= result.hitMaxResults;
 			return result;
 		});
@@ -192,23 +233,85 @@ class ExplorerFileFilter extends Disposable {
 		this.appliedQuery = query;
 		this.fold(query);
 		tree.scrollTop = scrollTop;
-		this.widget.setWarning(hitMaxResults ? localize('fileFilter.limitHit', "Only some of the matching files are shown. Add terms to narrow down the filter.") : undefined);
+		if (hitMaxResults) {
+			this.widget.setWarning(localize('fileFilter.limitHit', "Only some of the matching files are shown. Add terms to narrow down the filter."));
+		} else {
+			this.widget.setWarning(leftOutIgnored ? localize('fileFilter.ignoredLeftOut', "Too many files match, so the files that .gitignore excludes are left out.") : undefined);
+		}
 	}
 
-	private async search(query: IFileFilterQuery, root: URI, filesFilter: IVsadeExplorerFilesFilter, token: CancellationToken): Promise<{ files: URI[]; hitMaxResults: boolean }> {
+	/** Hides the folders that hold nothing but excluded files, which only a list of all files can tell. */
+	private async hideEmptiedFolders(query: IFileFilterQuery, refresh: boolean, token: CancellationToken): Promise<void> {
+		if (!this.host.isBodyVisible()) {
+			return;
+		}
+		if (this.isFileSearchPending()) {
+			this.retryWhenSearchIsReady();
+			return;
+		}
+		this.providerRetries = 0;
+
+		// Not cancelled with the query: the next one, as the user types on, needs the same files
+		const allFiles = await raceCancellation(this.allFiles ??= this.listAllFiles(), token);
+		if (!allFiles || token.isCancellationRequested) {
+			return;
+		}
+		const emptiedFolders = new Map<string, ReadonlySet<string>>();
+		for (const [root, paths] of allFiles) {
+			emptiedFolders.set(root, getFileFilterEmptiedFolders(query, paths));
+		}
+		this.host.excludeFilter?.setEmptiedFolders(emptiedFolders);
+		if (refresh) {
+			// Files changed, maybe while the user names a new one in the tree: keep the rows
+			await this.host.refresh();
+		} else {
+			await this.render(this.host.tree.getViewState());
+		}
+	}
+
+	/** Filters the tree again and opens the folders of `viewState` and those hidden since the query began. */
+	private render(viewState: IAsyncDataTreeViewState): Promise<void> {
+		return this.host.render(this.withHiddenFolders(viewState));
+	}
+
+	private withHiddenFolders(viewState: IAsyncDataTreeViewState): IAsyncDataTreeViewState {
+		viewState.expanded?.forEach(folder => this.expandedFolders.add(folder));
+		return { ...viewState, expanded: [...this.expandedFolders] };
+	}
+
+	private async listAllFiles(): Promise<ReadonlyMap<string, readonly string[]>> {
+		const folders = this.workspaceContextService.getWorkspace().folders.filter(folder => this.searchService.schemeHasFileSearchProvider(folder.uri.scheme));
+		return new Map(await Promise.all(folders.map(async ({ uri }): Promise<[string, string[]]> => {
+			const { results } = await this.searchService.fileSearch({
+				type: QueryType.File,
+				folderQueries: [{ folder: uri, disregardIgnoreFiles: !this.configurationService.getValue<boolean>('explorer.excludeGitIgnore') }],
+				excludePattern: getExcludes(this.configurationService.getValue<ISearchConfiguration>({ resource: uri })) ?? {},
+			}, CancellationToken.None);
+			return [uri.toString(), results.map(({ resource }) => relativePath(uri, resource) ?? '').filter(path => path)];
+		})));
+	}
+
+	private retryWhenSearchIsReady(): void {
+		if (this.providerRetries++ < MAX_PROVIDER_RETRIES) {
+			this.refreshScheduler.schedule();
+		}
+	}
+
+	private async search(query: IFileFilterQuery, root: URI, filesFilter: IVsadeExplorerFilesFilter, useIgnoreFiles: boolean, token: CancellationToken): Promise<{ files: URI[]; hitMaxResults: boolean }> {
+		const filePattern = getFileFilterSearchPattern(query);
+		// Include globs bring back files that ignore files leave out, so they only narrow a search without ignore files
+		const template = useIgnoreFiles ? undefined : query.includeTemplates.at(0);
 		const fileQuery: IFileQuery = {
 			type: QueryType.File,
-			folderQueries: [{
-				folder: root,
-				disregardIgnoreFiles: !this.configurationService.getValue<boolean>('explorer.excludeGitIgnore'),
-			}],
-			// The service matches the pattern fuzzily, a superset of what the filter keeps; sorting by score caches
-			// the files of the root, so typing more filters the cache instead of walking the disk again
-			filePattern: getFileFilterSearchPattern(query),
-			sortByScore: true,
-			cacheKey: this.cacheKey,
+			folderQueries: [{ folder: root, disregardIgnoreFiles: !useIgnoreFiles }],
 			excludePattern: getExcludes(this.configurationService.getValue<ISearchConfiguration>({ resource: root })) ?? {},
-			maxResults: SEARCH_LIMIT,
+			...(template ? { includePattern: template.searchIncludes, ignoreGlobCase: true } : undefined),
+			// The service matches the pattern fuzzily, a superset of what the filter keeps; sorting by score caches
+			// the files of the root, so typing more filters the cache instead of walking the disk again. The cache
+			// finds nothing for an empty pattern, so a query of templates only goes without
+			...(filePattern ? { filePattern, sortByScore: true, cacheKey: this.getCacheKey(root, template, useIgnoreFiles) } : undefined),
+			// Without a pattern or globs the files come in no useful order, so a limit could cut off every match
+			maxResults: filePattern || template ? SEARCH_LIMIT : undefined,
 		};
 
 		let complete: ISearchComplete | undefined;
@@ -278,11 +381,20 @@ class ExplorerFileFilter extends Disposable {
 		return !!path && matchesFileFilter(query, path);
 	}
 
+	/** A cache holds the files of one search by pattern only, so each root, set of globs and use of ignore files has its own. */
+	private getCacheKey(root: URI, template: IFileFilterTemplate | undefined, useIgnoreFiles: boolean): string {
+		this.cacheId ??= generateUuid();
+		const key = `vsade.fileFilter:${this.cacheId}:${root.toString()}:${useIgnoreFiles}:${template?.id ?? ''}`;
+		this.cacheKeys.add(key);
+		return key;
+	}
+
 	private dropCache(): void {
-		if (this.cacheKey) {
-			this.searchService.clearCache(this.cacheKey);
-			this.cacheKey = undefined;
+		for (const key of this.cacheKeys) {
+			this.searchService.clearCache(key);
 		}
+		this.cacheKeys.clear();
+		this.cacheId = undefined;
 	}
 }
 
@@ -312,8 +424,16 @@ export class VsadeExplorerView extends ExplorerView {
 
 		const host: IExplorerFileFilterHost = {
 			findProvider: this.findProvider,
+			excludeFilter: getVsadeExplorerExcludeFilter(this),
 			tree: this.tree,
 			isBodyVisible: () => this.isBodyVisible(),
+			refresh: () => this.refresh(true, undefined, false),
+			render: async viewState => {
+				const input = this.tree.getInput();
+				if (input && this.isBodyVisible()) {
+					await this.tree.setInput(input, viewState);
+				}
+			},
 		};
 		this.fileFilter = this._register(this.instantiationService.createInstance(ExplorerFileFilter, host, widget));
 	}

@@ -6,7 +6,7 @@
 import { localize, localize2 } from '../../../../../nls.js';
 import { Categories } from '../../../../../platform/action/common/actionCommonCategories.js';
 import { Action2, registerAction2 } from '../../../../../platform/actions/common/actions.js';
-import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../../platform/configuration/common/configurationRegistry.js';
+import { ConfigurationScope, Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../../platform/configuration/common/configurationRegistry.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { IViewsService } from '../../../../services/views/common/viewsService.js';
@@ -22,7 +22,17 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 		[FileFilterSettingId.Enabled]: {
 			type: 'boolean',
 			default: true,
-			markdownDescription: localize('fileFilter.enabled', "Controls whether the Explorer, Source Control and Branch Changes views show an input on top that filters their files by relative path. Terms are separated by spaces and must all match; a term starting with `!` excludes the paths that contain it."),
+			markdownDescription: localize('fileFilter.enabled', "Controls whether the Explorer, Source Control and Branch Changes views show an input on top that filters their files by relative path. Terms are separated by spaces and must all match; a term starting with `!` excludes the paths that contain it. `?name` stands for a template of {0}.", '`#vsade.fileFilter.templates#`'),
+		},
+		[FileFilterSettingId.Templates]: {
+			type: 'object',
+			additionalProperties: {
+				type: 'array',
+				items: { type: 'string' },
+			},
+			default: {},
+			scope: ConfigurationScope.WINDOW,
+			markdownDescription: localize('fileFilter.templates', "Templates for the file filter inputs, by name: typing `?name` shows only the files that one of the globs of the template matches, and `!?name` hides them. The globs are relative to the workspace folder and work like the lines of a `.gitignore`: `*.py` matches at any depth, `docs/site/` everything below that folder, and `!*.min.js` takes files out again. For example, `{ \"py\": [\"*.py\"], \"docs\": [\"docs/site/\", \"*.md\"] }`."),
 		},
 	},
 });
