@@ -35,6 +35,8 @@ import { INotificationService, Severity } from '../../../../../platform/notifica
 import type { IHoverAction } from '../../../../../base/browser/ui/hover/hover.js';
 import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
 import { isString } from '../../../../../base/common/types.js';
+// FORK: vsade.linkMenu, a click on a web link in a terminal shows the link menu
+import { handleTerminalLinkClick } from '../../../vsade/browser/linkMenu/terminalLinkClick.js';
 
 export type XtermLinkMatcherHandler = (event: MouseEvent | undefined, link: string) => Promise<void>;
 
@@ -116,6 +118,10 @@ export class TerminalLinkManager extends DisposableStore {
 		this._xterm.options.linkHandler = {
 			allowNonHttpProtocols: true,
 			activate: async (event, text) => {
+				// FORK: vsade.linkMenu handles plain clicks, which the modifier check below drops
+				if (this._instantiationService.invokeFunction(handleTerminalLinkClick, event, text, { isLinkModifierDown: this._isLinkActivationModifierDown(event), hasSelection: this._xterm.hasSelection(), isRemote: !!this._processInfo.remoteAuthority })) {
+					return;
+				}
 				if (!this._isLinkActivationModifierDown(event)) {
 					return;
 				}
@@ -202,6 +208,10 @@ export class TerminalLinkManager extends DisposableStore {
 		this.add(detectorAdapter.onDidActivateLink(e => {
 			// Prevent default electron link handling so Alt+Click mode works normally
 			e.event?.preventDefault();
+			// FORK: vsade.linkMenu handles plain clicks, which the modifier check below drops
+			if (e.event && e.link.type === TerminalBuiltinLinkType.Url && this._instantiationService.invokeFunction(handleTerminalLinkClick, e.event, e.link.text, { isLinkModifierDown: this._isLinkActivationModifierDown(e.event), hasSelection: this._xterm.hasSelection(), isRemote: !!this._processInfo.remoteAuthority })) {
+				return;
+			}
 			// Require correct modifier on click unless event is coming from linkQuickPick selection
 			if (e.event && !(e.event instanceof TerminalLinkQuickPickEvent) && !this._isLinkActivationModifierDown(e.event)) {
 				return;
