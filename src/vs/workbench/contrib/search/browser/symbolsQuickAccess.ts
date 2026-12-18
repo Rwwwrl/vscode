@@ -27,6 +27,8 @@ import { Codicon } from '../../../../base/common/codicons.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
 import { IChatWidgetService } from '../../chat/browser/chat.js';
 import { ISymbolVariableEntry } from '../../chat/common/attachments/chatVariableEntries.js';
+// FORK: vsade.symbols.useOutlineFilter hides the symbol kinds the Outline hides
+import { isSymbolKindHiddenByOutline } from '../../vsade/browser/symbolFilter/symbolFilter.js';
 
 export interface ISymbolQuickPickItem extends IPickerQuickAccessItem, IQuickPickItemWithResource {
 	score?: number;
@@ -125,6 +127,10 @@ export class SymbolsQuickAccessProvider extends PickerQuickAccessProvider<ISymbo
 		// Convert to symbol picks and apply filtering
 		const openSideBySideDirection = this.configuration.openSideBySideDirection;
 		for (const { symbol, provider } of workspaceSymbols) {
+			// FORK: vsade.symbols.useOutlineFilter hides the symbol kinds the Outline hides
+			if (isSymbolKindHiddenByOutline(this.configurationService, symbol.kind, { resource: symbol.location.uri })) {
+				continue;
+			}
 
 			// Depending on the workspace symbols filter setting, skip over symbols that:
 			// - do not have a container
