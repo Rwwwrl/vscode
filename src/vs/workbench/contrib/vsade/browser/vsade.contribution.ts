@@ -12,6 +12,7 @@ import './diffWordHighlight/diffWordHighlight.contribution.js';
 import './editorHistory/editorHistory.contribution.js';
 import './fileFilter/fileFilter.contribution.js';
 import './gitSnapshotLanguageFeatures/gitSnapshotLanguageFeatures.contribution.js';
+import './linear/linear.contribution.js';
 import './linkMenu/linkMenu.contribution.js';
 import './markdownPreview/markdownPreview.contribution.js';
 import './multibuffer/multibuffer.contribution.js';
