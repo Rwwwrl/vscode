@@ -30,6 +30,8 @@ import { IChatEditingService, ModifiedFileEntryState } from '../../chat/common/e
 import { Emitter, Event } from '../../../../base/common/event.js';
 import { autorun } from '../../../../base/common/observable.js';
 import { IWorkbenchEnvironmentService } from '../../../services/environment/common/environmentService.js';
+// FORK: Untracked file diff: for the empty original case of _diff
+import { toVsadeAddedChanges } from '../../vsade/common/quickDiff/emptyOriginalQuickDiff.js';
 
 export const IQuickDiffModelService = createDecorator<IQuickDiffModelService>('IQuickDiffModelService');
 
@@ -355,6 +357,11 @@ export class QuickDiffModel extends Disposable {
 		const result = await this.editorWorkerService.computeDiff(original, modified, {
 			computeMoves: false, ignoreTrimWhitespace, maxComputationTimeMs
 		}, this.options.algorithm);
+
+		// FORK: Untracked file diff: all lines are added when the original is empty, not a change of its one empty line; the line changes are only built here
+		if (result && this._originalEditorModels.get(original)?.textEditorModel.getValueLength() === 0) {
+			return { changes: toVsadeAddedChanges(result.changes), changes2: result.changes };
+		}
 
 		return { changes: result ? toLineChanges(DiffState.fromDiffResult(result)) : null, changes2: result?.changes ?? null };
 	}

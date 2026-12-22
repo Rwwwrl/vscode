@@ -61,7 +61,8 @@ export class GitQuickDiffProvider implements QuickDiffProvider {
 		if (this.repository.untrackedGroup.resourceStates.some(r => pathEquals(r.resourceUri.path, uri.path)) ||
 			this.repository.workingTreeGroup.resourceStates.some(r => pathEquals(r.resourceUri.path, uri.path) && r.type === Status.UNTRACKED)) {
 			this.logger.trace(`[Repository][provideOriginalResource] Resource is untracked: ${uri.toString()}`);
-			return undefined;
+			// FORK: Untracked file diff: untracked files compare with an empty index version, so the gutter shows their lines as added; only this provider picks the original
+			return toGitUri(uri, '~', { replaceFileExtension: true });
 		}
 
 		// Ignore path that is git ignored
@@ -111,6 +112,11 @@ export class StagedResourceQuickDiffProvider implements QuickDiffProvider {
 		if (!this._repository.indexGroup.resourceStates.some(r => pathEquals(r.resourceUri.fsPath, uri.fsPath))) {
 			this.logger.trace(`[StagedResourceQuickDiffProvider][provideOriginalResource] Resource is not part of a index group: ${uri.toString()}`);
 			return undefined;
+		}
+
+		// FORK: Untracked file diff: a staged new file has no HEAD version, so it compares with the empty tree and the gutter shows its lines as added (dim); only this provider picks the original
+		if (this._repository.indexGroup.resourceStates.some(r => pathEquals(r.resourceUri.fsPath, uri.fsPath) && r.type === Status.INDEX_ADDED)) {
+			return toGitUri(uri, await this._repository.getEmptyTree(), { replaceFileExtension: true });
 		}
 
 		const originalResource = toGitUri(uri, 'HEAD', { replaceFileExtension: true });
