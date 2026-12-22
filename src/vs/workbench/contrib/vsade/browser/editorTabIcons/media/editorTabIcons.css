@@ -1,0 +1,17 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+/*
+ * Icons that an editor provides itself (the favicon of an integrated browser tab, any URI or
+ * theme icon from `EditorInput.getIcon()`) render as a `.monaco-icon-label-iconpath` element,
+ * while file icons render on `.monaco-icon-label::before`, which never shrinks. With
+ * `workbench.editor.tabSizing` set to `fixed` or `shrink` the tab label text is `flex: none`,
+ * so once a title is wider than its tab the icon element is the only flex item left to shrink
+ * and collapses to zero width. Keep it at its size, like the file icons.
+ */
+
+.monaco-workbench .tabs-container > .tab .monaco-icon-label > .monaco-icon-label-iconpath {
+	flex-shrink: 0;
+}
