@@ -14,17 +14,23 @@ Clicking an untracked (new, `U`) file in Source Control opens it in the diff edi
 - `_stageChanges` applies the selected changes to the empty `~` document, and `Repository.stage` (`git.ts`) adds the path with `update-index --add --cacheinfo 100644`, so a partially staged new script loses its executable bit.
 - The diff tab shows it in one all-green column while the index version is empty (`vsade.diffEditor.inlineWhenOriginalEmpty`, [diff-editor.md](diff-editor.md)); after the first partial stage it is side by side again.
 - After a partial stage, the open diff tab picks up the new index version through `GitFileSystemProvider.fireChangeEvents`, which waits for the window to have focus (upstream behaviour, same for modified files).
+- Green gutter line: the plain editor of an untracked file, and its excerpts in a [multibuffer](multibuffer.md), show every line as added. `GitQuickDiffProvider` gives an untracked file the empty `~` original instead of none, and `QuickDiffModel._diff` reports the changes against an empty original as added (`toVsadeAddedChanges`); the diff computer maps the one empty line of an empty document to the whole file, which would show as modified (blue). Stage Selected Ranges works from the plain editor too. A click on the line opens the diff peek without Stage Change and Revert Change: their menu condition in `extensions/git/package.json` wants an original with an empty ref, not `~`.
+- Staged new file: every line stays marked in the dimmer green of staged changes until the commit. `StagedResourceQuickDiffProvider` gives an `INDEX_ADDED` file the empty tree as its original, because its `HEAD` version does not exist. A partially staged new file marks only its unstaged lines: its staged diff is one change over the whole file, and both gutter decorators drop a staged change that touches an unstaged one. A tracked file whose index version is empty also shows its lines as added.
 - Intent-to-add files (`git add -N`) are not changed and still open as plain files.
 
 ## Files
 
-None of its own; see the patch points.
+- `src/vs/workbench/contrib/vsade/common/quickDiff/emptyOriginalQuickDiff.ts`: `toVsadeAddedChanges`. The rest is in the patch points.
 
 ## Upstream Patch Points
 
 - `extensions/git/src/repository.ts`: `resolveChangeCommand`, one `FORK:` hunk.
 - `extensions/git/src/fileSystemProvider.ts`: the `catch` of `stat` and of `readFile`, one `FORK:` hunk each.
+- `extensions/git/src/quickDiffProvider.ts`: the untracked case of `GitQuickDiffProvider.provideOriginalResource` and the `INDEX_ADDED` case of `StagedResourceQuickDiffProvider.provideOriginalResource`, one `FORK:` hunk each.
+- `src/vs/workbench/contrib/scm/browser/quickDiffModel.ts`: an import and the empty original case of `_diff`.
 
 ## Tests
+
+`src/vs/workbench/contrib/vsade/test/common/quickDiff/emptyOriginalQuickDiff.test.ts`: a file with an empty original shows as added.
 
 `extensions/git/src/test/smoke.test.ts`, last test of the suite (`FORK:` hunk): opens an untracked file, checks the diff tab and the empty `~` content, stages the first line and checks the index. Run with `./scripts/test-integration.sh --suite git` after `pnpm run build-fast`.
