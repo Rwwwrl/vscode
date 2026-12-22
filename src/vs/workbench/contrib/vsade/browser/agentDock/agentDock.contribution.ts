@@ -119,6 +119,12 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			default: AgentDockTerminalSelectionDrop.Reference,
 			markdownDescription: localize('agentDock.terminalSelectionDropSetting', "Controls what a terminal of the Agent Dock gets when a selection is dragged onto it by its badge (`#{0}#`).", AgentDockSettingId.SelectionBadge),
 		},
+		[AgentDockSettingId.ClaudeCodePlansFolders]: {
+			type: 'array',
+			items: { type: 'string' },
+			default: ['~/.claude/plans'],
+			markdownDescription: localize('agentDock.claudeCodePlansFolders', "Folders in which Claude Code keeps its plans, besides the `plansDirectory` of its settings (`.claude/settings.local.json` and `.claude/settings.json` of the workspace folder, then `~/.claude/settings.json`), which is looked in first. Dragging the tab of a plan shown by the Claude Code extension onto a terminal, Claude Code or Codex in the Agent Dock inserts the plan's file: the most recently changed file of the folders whose heading matches the tab's title. `~` is the home folder, and a relative path is relative to the workspace folder."),
+		},
 	},
 });
 
