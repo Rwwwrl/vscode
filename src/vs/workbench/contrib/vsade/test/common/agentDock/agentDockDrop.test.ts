@@ -9,7 +9,7 @@ import { URI } from '../../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { CUSTOM_EDITOR_TYPE_ID, TERMINAL_EDITOR_TYPE_ID, WEBVIEW_EDITOR_TYPE_ID } from '../../../common/agentDock/agentDock.js';
 import { toGitResource } from '../../../common/gitResource.js';
-import { AgentDockDropTargetKind, createAgentDockSelection, createClaudeCodeInsertAtMentionMessage, createCodexAddContextFileMessage, createCodexInsertComposerTextMessage, formatAgentDockCommitReference, formatAgentDockCommits, getAgentDockCommitPath, getAgentDockDropTargetKind, getAgentDockMention, getAgentDockRelativePath, getAgentDockSelectionMention, getAgentDockTerminalPath, IAgentDockCommit, IAgentDockDrag, IAgentDockSelection, isAgentDockFileDrag, locateAgentDockSelection, normalizeAgentDockDropResources, parseAgentDockCommits, parseAgentDockSelection, resolveAgentDockDropResources, serializeAgentDockCommits, serializeAgentDockSelection } from '../../../common/agentDock/agentDockDrop.js';
+import { AgentDockDropTargetKind, createAgentDockSelection, createClaudeCodeInsertAtMentionMessage, createCodexAddContextFileMessage, createCodexInsertComposerTextMessage, formatAgentDockCommitReference, formatAgentDockCommits, formatAgentDockLinks, getAgentDockCommitPath, getAgentDockDropTargetKind, getAgentDockMention, getAgentDockRelativePath, getAgentDockSelectionMention, getAgentDockTerminalPath, IAgentDockCommit, IAgentDockDrag, IAgentDockSelection, isAgentDockFileDrag, locateAgentDockSelection, normalizeAgentDockDropResources, parseAgentDockCommits, parseAgentDockSelection, resolveAgentDockBrowserUrl, resolveAgentDockDropResources, serializeAgentDockCommits, serializeAgentDockSelection } from '../../../common/agentDock/agentDockDrop.js';
 
 suite('Agent Dock Drop', () => {
 
@@ -182,6 +182,24 @@ suite('Agent Dock Drop', () => {
 			{ type: 'add-context-file', file: { label: 'a.ts', path: file.fsPath, fsPath: file.fsPath, startLine: 3, endLine: 5 } },
 			{ type: 'add-context-file', file: { label: 'src', path: `${folder.fsPath}${sep}`, fsPath: `${folder.fsPath}${sep}` } },
 		]);
+	});
+
+	test('inserts the link of a web page of the integrated browser, and the file of a local page', () => {
+		assert.deepStrictEqual({
+			web: resolveAgentDockBrowserUrl('https://example.com/a/b?q=1#top'),
+			local: resolveAgentDockBrowserUrl('file:///work/site/index.html?q=1#top'),
+			blank: resolveAgentDockBrowserUrl('about:blank'),
+			empty: resolveAgentDockBrowserUrl(''),
+			none: resolveAgentDockBrowserUrl(undefined),
+			links: formatAgentDockLinks(['http://localhost:3000/', 'https://example.com/', 'http://localhost:3000/']),
+		}, {
+			web: { kind: 'link', link: 'https://example.com/a/b?q=1#top' },
+			local: { kind: 'file', resource: URI.file('/work/site/index.html') },
+			blank: undefined,
+			empty: undefined,
+			none: undefined,
+			links: 'http://localhost:3000/ https://example.com/',
+		});
 	});
 
 	suite('Commits', () => {

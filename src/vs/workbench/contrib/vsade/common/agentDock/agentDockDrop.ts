@@ -212,6 +212,37 @@ export function parseAgentDockCommits(data: string): IAgentDockCommits | undefin
 	return undefined;
 }
 
+/** What the page of a dropped tab of the integrated browser goes in as: the link of a web page, or the file of a local one. */
+export type AgentDockBrowserPage =
+	| { readonly kind: 'link'; readonly link: string }
+	| { readonly kind: 'file'; readonly resource: URI };
+
+/**
+ * What a dropped tab of the integrated browser that shows `url` goes in as: the URL of a web page, as the browser has it,
+ * or the file of a local page, which goes in as a dropped file does. Nothing for any other page, such as `about:blank`.
+ */
+export function resolveAgentDockBrowserUrl(url: string | undefined): AgentDockBrowserPage | undefined {
+	const parsed = url ? URL.parse(url) : null;
+	if (!url || !parsed) {
+		return undefined;
+	}
+
+	if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+		return { kind: 'link', link: url };
+	}
+
+	if (parsed.protocol === 'file:') {
+		return { kind: 'file', resource: URI.parse(url).with({ query: '', fragment: '' }) };
+	}
+
+	return undefined;
+}
+
+/** The links of dropped tabs of the integrated browser, once each and in order, as the text to insert. */
+export function formatAgentDockLinks(links: readonly string[]): string {
+	return [...new Set(links)].join(' ');
+}
+
 /** A workspace folder, as {@link getAgentDockRelativePath} needs it. */
 export interface IAgentDockWorkspaceFolder {
 	readonly uri: URI;

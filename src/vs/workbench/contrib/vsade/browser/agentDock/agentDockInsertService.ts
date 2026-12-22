@@ -19,19 +19,21 @@ import { IEditorService } from '../../../../services/editor/common/editorService
 import { TerminalEditorInput } from '../../../terminal/browser/terminalEditorInput.js';
 import { WebviewInput } from '../../../webviewPanel/browser/webviewEditorInput.js';
 import { AgentDockSettingId, AgentDockTerminalSelectionDrop } from '../../common/agentDock/agentDock.js';
-import { AgentDockDropTargetKind, createClaudeCodeInsertAtMentionMessage, createCodexAddContextFileMessage, createCodexInsertComposerTextMessage, formatAgentDockCommitReference, formatAgentDockCommits, getAgentDockCommitPath, getAgentDockDropTargetKind, getAgentDockMention, getAgentDockRelativePath, getAgentDockSelectionMention, getAgentDockTerminalPath, IAgentDockCommit, IAgentDockCommits, IAgentDockDropEntry, IAgentDockSelection, ICodexAddContextFileMessage, ICodexInsertComposerTextMessage, locateAgentDockSelection } from '../../common/agentDock/agentDockDrop.js';
+import { AgentDockDropTargetKind, createClaudeCodeInsertAtMentionMessage, createCodexAddContextFileMessage, createCodexInsertComposerTextMessage, formatAgentDockCommitReference, formatAgentDockCommits, formatAgentDockLinks, getAgentDockCommitPath, getAgentDockDropTargetKind, getAgentDockMention, getAgentDockRelativePath, getAgentDockSelectionMention, getAgentDockTerminalPath, IAgentDockCommit, IAgentDockCommits, IAgentDockDropEntry, IAgentDockSelection, ICodexAddContextFileMessage, ICodexInsertComposerTextMessage, locateAgentDockSelection } from '../../common/agentDock/agentDockDrop.js';
 import { describeAgentDockEditor, IAgentDockService } from './agentDockService.js';
 
 export const IAgentDockInsertService = createDecorator<IAgentDockInsertService>('vsadeAgentDockInsertService');
 
 /**
- * What goes into a tab of the dock: files, the selection of an editor, or commits (inserted as `commit: a1b2c3d4` text). What is of a commit, such as a file of the diff
- * of a commit, goes in as a reference to the commit (see {@link formatAgentDockCommitReference}) instead of a path.
+ * What goes into a tab of the dock: files, the selection of an editor, commits (inserted as `commit: a1b2c3d4` text), or the
+ * links of pages of the integrated browser (inserted as text). What is of a commit, such as a file of the diff of a commit,
+ * goes in as a reference to the commit (see {@link formatAgentDockCommitReference}) instead of a path.
  */
 export type AgentDockInsertPayload =
 	| { readonly kind: 'resources'; readonly resources: readonly IAgentDockDropEntry[] }
 	| { readonly kind: 'selection'; readonly selection: IAgentDockSelection }
-	| { readonly kind: 'commits'; readonly commits: IAgentDockCommits };
+	| { readonly kind: 'commits'; readonly commits: IAgentDockCommits }
+	| { readonly kind: 'links'; readonly links: readonly string[] };
 
 /**
  * Inserts references to files and to selected lines into the tabs of the Agent Dock: a terminal gets them typed in,
@@ -87,6 +89,8 @@ export class AgentDockInsertService implements IAgentDockInsertService {
 		const kind = getAgentDockDropTargetKind(describeAgentDockEditor(editor));
 		if (payload.kind === 'commits') {
 			await this.insertText(kind, editor, formatAgentDockCommits(payload.commits));
+		} else if (payload.kind === 'links') {
+			await this.insertText(kind, editor, formatAgentDockLinks(payload.links));
 		} else if (kind === AgentDockDropTargetKind.Terminal && editor instanceof TerminalEditorInput) {
 			if (payload.kind === 'selection') {
 				await this.insertSelectionIntoTerminal(editor, payload.selection);

@@ -20,11 +20,13 @@ import { EditorResourceAccessor, GroupIdentifier, SideBySideEditor } from '../..
 import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { IContentPart, IEditorGroup } from '../../../../services/editor/common/editorGroupsService.js';
 import { IHostService } from '../../../../services/host/browser/host.js';
+import { BrowserViewEditorId } from '../../../browserView/common/browserView.js';
+import { BrowserEditorInput, reviveBrowserEditorViewState } from '../../../browserView/common/browserEditorInput.js';
 import { MultiDiffEditorInput } from '../../../multiDiffEditor/browser/multiDiffEditorInput.js';
 import { TerminalDataTransfers } from '../../../terminal/browser/terminal.js';
 import { TerminalEditorInput } from '../../../terminal/browser/terminalEditorInput.js';
 import { WebviewInput } from '../../../webviewPanel/browser/webviewEditorInput.js';
-import { AGENT_DOCK_COMMITS_DATA_TRANSFER, AGENT_DOCK_SELECTION_DATA_TRANSFER, AgentDockDropTargetKind, getAgentDockDropTargetKind, IAgentDockDropEntry, IAgentDockSelection, isAgentDockFileDrag, normalizeAgentDockDropResources, parseAgentDockCommits, parseAgentDockSelection, resolveAgentDockDropResources } from '../../common/agentDock/agentDockDrop.js';
+import { AGENT_DOCK_COMMITS_DATA_TRANSFER, AGENT_DOCK_SELECTION_DATA_TRANSFER, AgentDockBrowserPage, AgentDockDropTargetKind, getAgentDockDropTargetKind, IAgentDockDropEntry, IAgentDockSelection, isAgentDockFileDrag, normalizeAgentDockDropResources, parseAgentDockCommits, parseAgentDockSelection, resolveAgentDockBrowserUrl, resolveAgentDockDropResources } from '../../common/agentDock/agentDockDrop.js';
 import { AgentDockInsertPayload, IAgentDockInsertService } from './agentDockInsertService.js';
 import { AgentDockPreviewDrag } from './agentDockPreviewDrag.js';
 import { describeAgentDockEditor, IAgentDockService } from './agentDockService.js';
@@ -47,7 +49,7 @@ const OVERLAY_TIMEOUT = 500;
  * Drops files, such as from the Explorer, the Source Control view or editor tabs, into the tab of the dock under the
  * pointer, without a key held: a terminal gets their paths typed in, Claude Code an @-mention of each in its chat
  * input, and Codex each as context of the message being written. The selection of an editor, dragged by its badge (`AgentDockSelectionBadge`), goes in as an @-mention of its
- * lines. Groups, terminals and the dock's own tabs still move and split groups as they would without it.
+ * lines, and a tab of the integrated browser as the link of its page. Groups, terminals and the dock's own tabs still move and split groups as they would without it.
  *
  * The workbench stands down for such drags as the groups of the dock register as inputs that take them. The dock takes
  * them before anything else, in the capture phase on the window, which also reaches drags over the panels of agents: those
@@ -95,11 +97,19 @@ export class AgentDockDropController extends Disposable {
 		const groupView = group as IEditorGroupView;
 		this.inputDropTargets.set(group.id, registerInputDropTarget(groupView.element, {
 			accepts: e => this.findTarget(e)?.group === groupView,
-			getHint: () => localize('agentDock.dropHint', "Drop to insert the path"),
+			getHint: () => this.isBrowserTabsDrag()
+				? localize('agentDock.dropLinkHint', "Drop to insert the link")
+				: localize('agentDock.dropHint', "Drop to insert the path"),
 		}));
 	}
 
 	//#region Drag
+
+	/** Whether every dragged editor is a tab of the integrated browser, whose drop inserts the link of its page. */
+	private isBrowserTabsDrag(): boolean {
+		const draggedEditors = this.editorTransfer.getData(DraggedEditorIdentifier.prototype) ?? [];
+		return draggedEditors.length > 0 && draggedEditors.every(({ identifier }) => identifier.editor instanceof BrowserEditorInput);
+	}
 
 	private onDrag(e: DragEvent): void {
 		const target = this.findTarget(e);
@@ -174,7 +184,7 @@ export class AgentDockDropController extends Disposable {
 		return isAgentDockFileDrag({
 			carriesSelection: containsDragType(e, AGENT_DOCK_SELECTION_DATA_TRANSFER, AGENT_DOCK_COMMITS_DATA_TRANSFER),
 			carriesResources: containsDragType(e, DataTransfers.RESOURCES, DataTransfers.FILES, DataTransfers.INTERNAL_URI_LIST, CodeDataTransfers.EDITORS, CodeDataTransfers.FILES)
-				|| draggedEditors.some(({ identifier }) => normalizeAgentDockDropResources(this.getEditorResources(identifier.editor)).length > 0),
+				|| draggedEditors.some(({ identifier }) => !!this.getBrowserPage(identifier.editor) || normalizeAgentDockDropResources(this.getEditorResources(identifier.editor)).length > 0),
 			draggingGroup: this.groupTransfer.hasData(DraggedEditorGroupIdentifier.prototype),
 			draggingTerminals: containsDragType(e, TerminalDataTransfers.Terminals),
 			draggingDockEditor: draggedEditors.some(({ identifier }) => this.agentDockService.isDockEditor(identifier.editor)),
@@ -238,9 +248,9 @@ export class AgentDockDropController extends Disposable {
 		}
 
 		// The data of a drop can only be read while it is handled
-		const payload = this.resolvePayload(e);
-		if (payload) {
-			this.insert(targetWindow, target, payload).catch(onUnexpectedError);
+		const payloads = this.resolvePayloads(e);
+		if (payloads.length) {
+			this.insertAll(targetWindow, target, payloads).catch(onUnexpectedError);
 		}
 	}
 
@@ -249,39 +259,65 @@ export class AgentDockDropController extends Disposable {
 		await this.insert(this.targetWindow, target, { kind: 'selection', selection });
 	}
 
-	private resolvePayload(e: DragEvent): AgentDockInsertPayload | undefined {
+	/** What a drop inserts: a selection, commits, or the files of the drop followed by the links of the browser tabs in it. */
+	private resolvePayloads(e: DragEvent): AgentDockInsertPayload[] {
 		const selectionData = e.dataTransfer?.getData(AGENT_DOCK_SELECTION_DATA_TRANSFER);
 		if (selectionData) {
 			const selection = parseAgentDockSelection(selectionData);
-			return selection ? { kind: 'selection', selection } : undefined;
+			return selection ? [{ kind: 'selection', selection }] : [];
 		}
 
 		const commitsData = e.dataTransfer?.getData(AGENT_DOCK_COMMITS_DATA_TRANSFER);
 		if (commitsData) {
 			const commits = parseAgentDockCommits(commitsData);
-			return commits ? { kind: 'commits', commits } : undefined;
+			return commits ? [{ kind: 'commits', commits }] : [];
 		}
 
-		const resources = this.resolveResources(e);
-		return resources.length ? { kind: 'resources', resources } : undefined;
+		const { resources, links } = this.resolveResources(e);
+		const payloads: AgentDockInsertPayload[] = [];
+		if (resources.length) {
+			payloads.push({ kind: 'resources', resources });
+		}
+		if (links.length) {
+			payloads.push({ kind: 'links', links });
+		}
+		return payloads;
 	}
 
 	/**
 	 * The files of a drop: the modified file of a dragged diff editor, every file of a dragged editor of several diffs,
 	 * and the folders dragged from the Explorer too. The document of a commit, such as the modified side of a diff of the
-	 * Branch Changes view, stays with its commit.
+	 * Branch Changes view, stays with its commit. A tab of the integrated browser stands for the link of its web page, or
+	 * the file of its local page.
 	 */
-	private resolveResources(e: DragEvent): IAgentDockDropEntry[] {
+	private resolveResources(e: DragEvent): { readonly resources: IAgentDockDropEntry[]; readonly links: string[] } {
 		const resources: URI[] = [];
+		const links: string[] = [];
+		const addBrowserPage = (page: AgentDockBrowserPage) => {
+			if (page.kind === 'link') {
+				links.push(page.link);
+			} else {
+				resources.push(page.resource);
+			}
+		};
 
 		const draggedEditors = this.editorTransfer.getData(DraggedEditorIdentifier.prototype);
 		if (draggedEditors?.length) {
 			for (const { identifier } of draggedEditors) {
-				resources.push(...this.getEditorResources(identifier.editor));
+				const page = this.getBrowserPage(identifier.editor);
+				if (page) {
+					addBrowserPage(page);
+				} else {
+					resources.push(...this.getEditorResources(identifier.editor));
+				}
 			}
 		} else {
 			for (const editor of extractEditorsDropData(e)) {
-				if (editor.resource) {
+				// A tab of the integrated browser from another window, which carries its page in its view state
+				const page = editor.options?.override === BrowserViewEditorId ? resolveAgentDockBrowserUrl(reviveBrowserEditorViewState(editor.options.viewState).url) : undefined;
+				if (page) {
+					addBrowserPage(page);
+				} else if (editor.resource) {
 					resources.push(editor.resource);
 				}
 			}
@@ -298,7 +334,12 @@ export class AgentDockDropController extends Disposable {
 			}
 		}
 
-		return resolveAgentDockDropResources(resources);
+		return { resources: resolveAgentDockDropResources(resources), links };
+	}
+
+	/** The page of `editor` when it is a tab of the integrated browser that shows a web page or a local file. */
+	private getBrowserPage(editor: EditorInput): AgentDockBrowserPage | undefined {
+		return editor instanceof BrowserEditorInput ? resolveAgentDockBrowserUrl(editor.url) : undefined;
 	}
 
 	/**
@@ -318,11 +359,17 @@ export class AgentDockDropController extends Disposable {
 	}
 
 	private async insert(targetWindow: CodeWindow, target: IAgentDockDropTarget, payload: AgentDockInsertPayload): Promise<void> {
+		await this.insertAll(targetWindow, target, [payload]);
+	}
+
+	private async insertAll(targetWindow: CodeWindow, target: IAgentDockDropTarget, payloads: readonly AgentDockInsertPayload[]): Promise<void> {
 		if (!targetWindow.document.hasFocus()) {
 			await this.hostService.focus(targetWindow); // a drop from another application
 		}
 
-		await this.agentDockInsertService.insert(target.group, payload);
+		for (const payload of payloads) {
+			await this.agentDockInsertService.insert(target.group, payload);
+		}
 	}
 
 	//#endregion
