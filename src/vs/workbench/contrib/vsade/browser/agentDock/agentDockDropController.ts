@@ -13,6 +13,7 @@ import { Disposable, DisposableMap, toDisposable } from '../../../../../base/com
 import { URI } from '../../../../../base/common/uri.js';
 import { localize } from '../../../../../nls.js';
 import { IInstantiationService } from '../../../../../platform/instantiation/common/instantiation.js';
+import { INotificationService } from '../../../../../platform/notification/common/notification.js';
 import { CodeDataTransfers, containsDragType, extractEditorsDropData, LocalSelectionTransfer } from '../../../../../platform/dnd/browser/dnd.js';
 import { DraggedEditorGroupIdentifier, DraggedEditorIdentifier, registerInputDropTarget } from '../../../../browser/dnd.js';
 import { IEditorGroupView } from '../../../../browser/parts/editor/editor.js';
@@ -26,7 +27,9 @@ import { MultiDiffEditorInput } from '../../../multiDiffEditor/browser/multiDiff
 import { TerminalDataTransfers } from '../../../terminal/browser/terminal.js';
 import { TerminalEditorInput } from '../../../terminal/browser/terminalEditorInput.js';
 import { WebviewInput } from '../../../webviewPanel/browser/webviewEditorInput.js';
-import { AGENT_DOCK_COMMITS_DATA_TRANSFER, AGENT_DOCK_SELECTION_DATA_TRANSFER, AgentDockBrowserPage, AgentDockDropTargetKind, getAgentDockDropTargetKind, IAgentDockDropEntry, IAgentDockSelection, isAgentDockFileDrag, normalizeAgentDockDropResources, parseAgentDockCommits, parseAgentDockSelection, resolveAgentDockBrowserUrl, resolveAgentDockDropResources } from '../../common/agentDock/agentDockDrop.js';
+import { isClaudeCodePlanPreview } from '../../common/agentDock/agentDockClaudePlan.js';
+import { AGENT_DOCK_COMMITS_DATA_TRANSFER, AGENT_DOCK_SELECTION_DATA_TRANSFER, AgentDockBrowserPage, AgentDockDropTargetKind, getAgentDockDropTargetKind, IAgentDockSelection, isAgentDockFileDrag, normalizeAgentDockDropResources, parseAgentDockCommits, parseAgentDockSelection, resolveAgentDockBrowserUrl, resolveAgentDockDropResources } from '../../common/agentDock/agentDockDrop.js';
+import { AgentDockClaudePlanResolver } from './agentDockClaudePlanResolver.js';
 import { AgentDockInsertPayload, IAgentDockInsertService } from './agentDockInsertService.js';
 import { AgentDockPreviewDrag } from './agentDockPreviewDrag.js';
 import { describeAgentDockEditor, IAgentDockService } from './agentDockService.js';
@@ -49,7 +52,7 @@ const OVERLAY_TIMEOUT = 500;
  * Drops files, such as from the Explorer, the Source Control view or editor tabs, into the tab of the dock under the
  * pointer, without a key held: a terminal gets their paths typed in, Claude Code an @-mention of each in its chat
  * input, and Codex each as context of the message being written. The selection of an editor, dragged by its badge (`AgentDockSelectionBadge`), goes in as an @-mention of its
- * lines, and a tab of the integrated browser as the link of its page. Groups, terminals and the dock's own tabs still move and split groups as they would without it.
+ * lines, a tab of the integrated browser as the link of its page, and the tab of a plan of Claude Code as the plan's file. Groups, terminals and the dock's own tabs still move and split groups as they would without it.
  *
  * The workbench stands down for such drags as the groups of the dock register as inputs that take them. The dock takes
  * them before anything else, in the capture phase on the window, which also reaches drags over the panels of agents: those
@@ -65,15 +68,20 @@ export class AgentDockDropController extends Disposable {
 	private readonly overlay = $('.vsade-agent-dock-drop-overlay');
 	private readonly hideOverlayScheduler = this._register(new RunOnceScheduler(() => this.hideOverlay(), OVERLAY_TIMEOUT));
 
+	private readonly planResolver: AgentDockClaudePlanResolver;
+
 	constructor(
 		private readonly part: IContentPart,
 		private readonly targetWindow: CodeWindow,
 		@IAgentDockService private readonly agentDockService: IAgentDockService,
 		@IAgentDockInsertService private readonly agentDockInsertService: IAgentDockInsertService,
 		@IHostService private readonly hostService: IHostService,
+		@INotificationService private readonly notificationService: INotificationService,
 		@IInstantiationService instantiationService: IInstantiationService,
 	) {
 		super();
+
+		this.planResolver = instantiationService.createInstance(AgentDockClaudePlanResolver);
 
 		this._register(toDisposable(() => this.overlay.remove()));
 
@@ -184,7 +192,7 @@ export class AgentDockDropController extends Disposable {
 		return isAgentDockFileDrag({
 			carriesSelection: containsDragType(e, AGENT_DOCK_SELECTION_DATA_TRANSFER, AGENT_DOCK_COMMITS_DATA_TRANSFER),
 			carriesResources: containsDragType(e, DataTransfers.RESOURCES, DataTransfers.FILES, DataTransfers.INTERNAL_URI_LIST, CodeDataTransfers.EDITORS, CodeDataTransfers.FILES)
-				|| draggedEditors.some(({ identifier }) => !!this.getBrowserPage(identifier.editor) || normalizeAgentDockDropResources(this.getEditorResources(identifier.editor)).length > 0),
+				|| draggedEditors.some(({ identifier }) => !!this.getBrowserPage(identifier.editor) || this.isPlanPreview(identifier.editor) || normalizeAgentDockDropResources(this.getEditorResources(identifier.editor)).length > 0),
 			draggingGroup: this.groupTransfer.hasData(DraggedEditorGroupIdentifier.prototype),
 			draggingTerminals: containsDragType(e, TerminalDataTransfers.Terminals),
 			draggingDockEditor: draggedEditors.some(({ identifier }) => this.agentDockService.isDockEditor(identifier.editor)),
@@ -247,10 +255,13 @@ export class AgentDockDropController extends Disposable {
 			editor.webview.windowDidDragEnd(); // the panel takes the pointer again, which it does on a drop it sees
 		}
 
-		// The data of a drop can only be read while it is handled
-		const payloads = this.resolvePayloads(e);
+		this.drop(targetWindow, target, e).catch(onUnexpectedError);
+	}
+
+	private async drop(targetWindow: CodeWindow, target: IAgentDockDropTarget, e: DragEvent): Promise<void> {
+		const payloads = await this.resolvePayloads(e);
 		if (payloads.length) {
-			this.insertAll(targetWindow, target, payloads).catch(onUnexpectedError);
+			await this.insertAll(targetWindow, target, payloads);
 		}
 	}
 
@@ -259,8 +270,12 @@ export class AgentDockDropController extends Disposable {
 		await this.insert(this.targetWindow, target, { kind: 'selection', selection });
 	}
 
-	/** What a drop inserts: a selection, commits, or the files of the drop followed by the links of the browser tabs in it. */
-	private resolvePayloads(e: DragEvent): AgentDockInsertPayload[] {
+	/**
+	 * What a drop inserts: a selection, commits, or the files of the drop followed by the links of the browser tabs in it. The
+	 * data of a drop can only be read while it is handled, so it is read before the first `await`: the files of plans of
+	 * Claude Code are looked for after.
+	 */
+	private async resolvePayloads(e: DragEvent): Promise<AgentDockInsertPayload[]> {
 		const selectionData = e.dataTransfer?.getData(AGENT_DOCK_SELECTION_DATA_TRANSFER);
 		if (selectionData) {
 			const selection = parseAgentDockSelection(selectionData);
@@ -273,10 +288,13 @@ export class AgentDockDropController extends Disposable {
 			return commits ? [{ kind: 'commits', commits }] : [];
 		}
 
-		const { resources, links } = this.resolveResources(e);
+		const { resources, links, planTitles } = this.resolveResources(e);
+		const planFiles = await this.resolvePlanFiles(planTitles);
+		const entries = resolveAgentDockDropResources([...resources, ...planFiles]);
+
 		const payloads: AgentDockInsertPayload[] = [];
-		if (resources.length) {
-			payloads.push({ kind: 'resources', resources });
+		if (entries.length) {
+			payloads.push({ kind: 'resources', resources: entries });
 		}
 		if (links.length) {
 			payloads.push({ kind: 'links', links });
@@ -288,11 +306,13 @@ export class AgentDockDropController extends Disposable {
 	 * The files of a drop: the modified file of a dragged diff editor, every file of a dragged editor of several diffs,
 	 * and the folders dragged from the Explorer too. The document of a commit, such as the modified side of a diff of the
 	 * Branch Changes view, stays with its commit. A tab of the integrated browser stands for the link of its web page, or
-	 * the file of its local page.
+	 * the file of its local page. The tab of a plan of Claude Code is known by its title only, whose file is looked for
+	 * later (see {@link resolvePlanFiles}).
 	 */
-	private resolveResources(e: DragEvent): { readonly resources: IAgentDockDropEntry[]; readonly links: string[] } {
+	private resolveResources(e: DragEvent): { readonly resources: URI[]; readonly links: string[]; readonly planTitles: string[] } {
 		const resources: URI[] = [];
 		const links: string[] = [];
+		const planTitles: string[] = [];
 		const addBrowserPage = (page: AgentDockBrowserPage) => {
 			if (page.kind === 'link') {
 				links.push(page.link);
@@ -307,6 +327,8 @@ export class AgentDockDropController extends Disposable {
 				const page = this.getBrowserPage(identifier.editor);
 				if (page) {
 					addBrowserPage(page);
+				} else if (this.isPlanPreview(identifier.editor)) {
+					planTitles.push(identifier.editor.getName());
 				} else {
 					resources.push(...this.getEditorResources(identifier.editor));
 				}
@@ -334,7 +356,26 @@ export class AgentDockDropController extends Disposable {
 			}
 		}
 
-		return { resources: resolveAgentDockDropResources(resources), links };
+		return { resources, links, planTitles };
+	}
+
+	/** The files of the plans of Claude Code shown in tabs of `titles`; a plan whose file is not found is reported. */
+	private async resolvePlanFiles(titles: readonly string[]): Promise<URI[]> {
+		const files: URI[] = [];
+		for (const title of new Set(titles)) {
+			const file = await this.planResolver.resolve(title);
+			if (file) {
+				files.push(file);
+			} else {
+				this.notificationService.info(localize('agentDock.planNotFound', "Could not find the file of the plan \"{0}\".", title));
+			}
+		}
+		return files;
+	}
+
+	/** Whether `editor` is the tab of a plan of Claude Code, which goes in as the plan's file. */
+	private isPlanPreview(editor: EditorInput): boolean {
+		return isClaudeCodePlanPreview(describeAgentDockEditor(editor));
 	}
 
 	/** The page of `editor` when it is a tab of the integrated browser that shows a web page or a local file. */

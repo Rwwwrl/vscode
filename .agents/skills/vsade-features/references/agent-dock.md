@@ -12,7 +12,7 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 | dock tab bar, dock buttons | `MenuId.EditorTitle` entries gated on the scoped context key `vsade.agentDockGroup`, in order: New Terminal (`-3`), New Claude Code (`-2`, `Codicon.claude`, orange through `vsade.agentDock.claudeCodeIconForeground`, `browser/agentDock/agentDockColors.ts`), New Codex (`-1`, `Codicon.openai`) | `browser/agentDock/agentDock.contribution.ts` |
 | empty dock | `MenuId.ViewTitle` buttons (orders 1-3) and the welcome text with New Terminal / New Claude Code / New Codex links; only visible while the dock has no tab | `browser/agentDock/agentDock.contribution.ts` |
 | selection badge, Drag to Agent | The `@` pill next to an editor or Markdown preview selection; dragging it drops a line reference on an agent tab | `browser/agentDock/agentDockSelectionBadge.ts` (editor), `extensions/markdown-language-features/preview-src/vsadeSelectionBadge.ts` (preview) |
-| drop into a tab, drag a browser tab | Files, folders and selections dropped onto a dock tab become `@path` mentions (Claude Code), `add-context-file` messages (Codex) or paths/text (terminal); a tab of the integrated browser goes in as the URL of its page (see Browser Tabs) | `browser/agentDock/agentDockDropController.ts`, `common/agentDock/agentDockDrop.ts` |
+| drop into a tab, drag a browser tab, drag a plan tab | Files, folders and selections dropped onto a dock tab become `@path` mentions (Claude Code), `add-context-file` messages (Codex) or paths/text (terminal); a tab of the integrated browser goes in as the URL of its page (see Browser Tabs); the tab of a Claude Code plan goes in as the plan's file (see Claude Code Plans) | `browser/agentDock/agentDockDropController.ts`, `common/agentDock/agentDockDrop.ts` |
 
 ## Commands
 
@@ -32,6 +32,7 @@ Paths below are relative to `src/vs/workbench/contrib/vsade/`.
 - `vsade.agentDock.captureWebviews` (default `true`): move those panels into the dock wherever they open.
 - `vsade.agentDock.selectionBadge` (`mouse` default, `always`, `off`).
 - `vsade.agentDock.terminalSelectionDrop` (`reference` default, `text`).
+- `vsade.agentDock.claudeCodePlansFolders` (default `["~/.claude/plans"]`): where the files of dragged plan tabs are looked for after Claude Code's own `plansDirectory`; `~` is the home folder, a relative path is relative to the first workspace folder.
 - Colour `vsade.agentDock.claudeCodeIconForeground` (default `#D97757`, the Claude logo's orange; none in high contrast): the New Claude Code buttons in the dock, applied by a theming participant.
 - Context keys: `vsade.agentDockGroup` (scoped to dock groups), `vsade.agentDock.available`, `vsade.agentDock.active`, `vsade.agentDock.activeEditorAreaGroupLast`, `vsade.agentDock.markdownPreviewFocus`.
 
@@ -45,6 +46,10 @@ Commits dragged from the History view of Branch Changes carry `application/vnd.c
 
 A tab of the integrated browser (`BrowserEditorInput`) dragged onto a dock tab inserts the URL of the page it shows, as text followed by a space, the same way as dragged commits (`AgentDockInsertPayload` `{ kind: 'links' }`, `AgentDockInsertService.insertText`): typed into a terminal, `insert_at_mention` for Claude Code, `codex-micro-insert-composer-text` for Codex. Only `http:` and `https:` pages are links; a `file:` page goes in as its file, like a dropped file, and `about:blank` or any other page inserts nothing (`resolveAgentDockBrowserUrl`, `formatAgentDockLinks` in `common/agentDock/agentDockDrop.ts`). Several tabs dragged together insert their files first, then their links once each. A browser tab dragged from another window carries its URL in `options.viewState` of its editor drop data (`override` `workbench.editor.browser`). The overlay hint reads "Drop to insert the link" when only browser tabs are dragged. Only tabs of the dock take the drop: a terminal of the bottom panel keeps upstream's handling, which ignores browser tabs.
 
+## Claude Code Plans
+
+When a plan is ready, the Claude Code extension shows it in a webview panel of view type `claudePlanPreview` (in the editor area: it is not a dock editor). Dragging that tab onto a dock tab inserts the plan's Markdown file as a dropped file does. The extension never gives the panel the file's path, only the rendered plan and a title: the plan's heading (its first non-blank line when that is a `# ` heading of at most 200 characters), cut to 30 characters at a word with `…` when longer, or `Claude’s Plan` without a heading (checked in 2.1.353). The plans folders are the `plansDirectory` of the Claude Code settings (the first of `.claude/settings.local.json` and `.claude/settings.json` of the first workspace folder, then `~/.claude/settings.json`, that sets it; relative to the workspace folder, `getClaudeCodePlansDirectory`), then `vsade.agentDock.claudeCodePlansFolders`. So `AgentDockClaudePlanResolver` (`browser/agentDock/agentDockClaudePlanResolver.ts`) takes the `.md` files of the plans folders, the most recently changed first (at most 200), reads their first 4 KB and returns the first whose heading matches the tab's title (`matchesClaudeCodePlanTitle` in `common/agentDock/agentDockClaudePlan.ts`; a cut title matches a heading that starts with it). Two plans whose headings share the same first 30 characters resolve to the newer one. A plan with no matching file shows "Could not find the file of the plan ..." and inserts nothing. The drop's data is read before the first `await` of `resolvePayloads`, and the files are looked for after. A plan tab dragged from another window is not handled: its drag data has neither title nor file.
+
 ## Files
 
 - `browser/agentDock/agentDock.contribution.ts`: view container, view, welcome, settings, actions, workbench contributions.
@@ -54,6 +59,7 @@ A tab of the integrated browser (`BrowserEditorInput`) dragged onto a dock tab i
 - `browser/agentDock/agentDockPreviewSelection.ts`, `agentDockPreviewDrag.ts`: Markdown preview selection and drag (shared with Copy Original Text).
 - `common/agentDock/agentDock.ts`: ids, context keys, Claude/Codex constants, `isAgentDockEditor`, `isAgentDockWebview`.
 - `common/agentDock/agentDockDrop.ts`, `common/agentDock/agentDockPreview.ts`: drop targets, message builders, preview message protocol.
+- `common/agentDock/agentDockClaudePlan.ts`, `browser/agentDock/agentDockClaudePlanResolver.ts`: the plan tab of Claude Code, its title rule and the lookup of its file.
 - `browser/agentDock/media/agentDock.css`, `browser/agentDock/media/agentDockSelectionBadge.css`.
 - `browser/scmRepositories/scmFolderDragAndDrop.ts`: `wrapVsadeScmDragAndDrop` makes folders of the Source Control tree draggable like Explorer folders (upstream drags only changed files), so they drop into a dock tab as a folder.
 
@@ -66,9 +72,10 @@ A tab of the integrated browser (`BrowserEditorInput`) dragged onto a dock tab i
 ## External Dependencies
 
 - Claude Code extension: webview view type `claudeVSCodePanel`, command `claude-vscode.editor.open` (takes a column). Its own `editor/title` button (`claude-vscode.editor.openLast`, the orange logo) shows in every editor title bar; the owner hides it with right-click > Hide and uses the dock's button instead.
+- Claude Code plans: webview view type `claudePlanPreview` and the title rule above; plan files in `~/.claude/plans` (`<slug>-of-<session id>.md`).
 - Codex extension: custom editor `chatgpt.conversationEditor`, `openai-codex:` URIs, and an `add-context-file` message shape pinned to Codex 26.1120.50957 (`createCodexAddContextFileMessage`). Its own `editor/title` button (`chatgpt.openSidebar`) opens its sidebar, which replaces the dock.
 - Neither extension is detected up front: the buttons always show, and a click without the extension shows "Could not open ...".
 
 ## Tests
 
-`test/common/agentDock/agentDock.test.ts` (editor classification), `agentDockDrop.test.ts` (drop targets and messages), `agentDockPreview.test.ts` (line ranges, message parsing), `test/browser/scmRepositories/scmFolderDragAndDrop.test.ts` (resources of a Source Control drag). No tests for actions, menus or the service.
+`test/common/agentDock/agentDock.test.ts` (editor classification), `agentDockDrop.test.ts` (drop targets and messages), `agentDockPreview.test.ts` (line ranges, message parsing), `agentDockClaudePlan.test.ts` (plan tab, heading, title matching, `plansDirectory`, plans folders), `test/browser/scmRepositories/scmFolderDragAndDrop.test.ts` (resources of a Source Control drag). No tests for actions, menus or the service.

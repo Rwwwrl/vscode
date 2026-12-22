@@ -53,6 +53,7 @@ export const enum AgentDockSettingId {
 	CaptureWebviews = 'vsade.agentDock.captureWebviews',
 	SelectionBadge = 'vsade.agentDock.selectionBadge',
 	TerminalSelectionDrop = 'vsade.agentDock.terminalSelectionDrop',
+	ClaudeCodePlansFolders = 'vsade.agentDock.claudeCodePlansFolders',
 }
 
 /** Which selections of an editor show the badge that drags a reference to them into the Agent Dock. */
