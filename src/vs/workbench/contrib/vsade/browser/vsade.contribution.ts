@@ -23,3 +23,4 @@ import './revealInExplorer/revealInExplorer.contribution.js';
 import './scmGraph/scmGraph.contribution.js';
 import './scmRepositories/scmRepositories.contribution.js';
 import './symbolFilter/symbolFilter.contribution.js';
+import './terminalButton/terminalButton.contribution.js';
